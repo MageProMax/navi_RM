@@ -4,7 +4,11 @@ find_package(ament_cmake REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
 find_package(Threads REQUIRED)
-add_library(${PROJECT_NAME} src/transport.cpp)
+add_library(${PROJECT_NAME}
+  src/transport.cpp
+  src/fdcan_transport.cpp
+  src/can_card.cpp
+)
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 target_include_directories(${PROJECT_NAME} PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_link_libraries(${PROJECT_NAME} PUBLIC PkgConfig::LIBUSB Threads::Threads)
@@ -20,6 +24,12 @@ if(BUILD_TESTING)
   target_compile_features(transport_test PRIVATE cxx_std_17)
   target_link_libraries(transport_test Threads::Threads)
   add_test(NAME transport_test COMMAND transport_test)
+  add_executable(fdcan_transport_test test/fdcan_transport_test.cpp
+    src/fdcan_transport.cpp src/can_card.cpp src/transport.cpp)
+  target_include_directories(fdcan_transport_test PRIVATE include)
+  target_compile_features(fdcan_transport_test PRIVATE cxx_std_17)
+  target_link_libraries(fdcan_transport_test Threads::Threads)
+  add_test(NAME fdcan_transport_test COMMAND fdcan_transport_test)
 endif()
 # Exported target references the libusb pkg-config target.
 ament_package(CONFIG_EXTRAS cmake/libusb.cmake)
