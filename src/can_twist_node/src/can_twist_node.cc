@@ -197,17 +197,17 @@ private:
         own.current_hp = own_.current_HP;
         own.maximum_hp = own_.maximum_HP;
         own.hp_deduction_reason = game_.HP_deduction_reason;
-        own.recovery_rfid = own_.recovery_rfid;
-        own.mid_rfid = own_.mid_rfid;
+        own.recovery_rfid = game_.recovery_rfid;
+        own.mid_rfid = game_.mid_rfid;
         own.power_management_shooter_output = game_.power_management_shooter_output;
         own.recovery_buff = game_.recovery_buff;
-        own.shooter_remain = own_.shooter_remain;
+        own.shooter_remain = game_.shooter_remain;
         own_pub_->publish(own);
         rm_interfaces::msg::AllyPara ally;
         ally.ally_1_robot_hp = ally_.ally_1_robot_HP;
         ally.ally_3_robot_hp = ally_.ally_3_robot_HP;
-        ally.level = ally_.level;
-        ally.offending_robot_id = ally_.offending_robot_id;
+        ally.level = game_.level;
+        ally.offending_robot_id = game_.offending_robot_id;
         ally_pub_->publish(ally);
     }
     bool dry_run_ = false, allow_rotation_ = false;

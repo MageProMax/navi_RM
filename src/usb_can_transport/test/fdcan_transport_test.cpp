@@ -17,6 +17,7 @@ using namespace usb_can_transport;
 namespace fake {
 std::atomic<int> fail_stage{0};
 std::atomic<bool> unplugged{false};
+std::atomic<int> ack_mode{0};  // 0: success, 1: nonzero status, 2: no reply
 std::mutex mutex;
 std::deque<std::vector<uint8_t>> rx;
 std::vector<std::vector<uint8_t>> tx;
@@ -24,6 +25,7 @@ void reset()
 {
     fail_stage = 0;
     unplugged = false;
+    ack_mode = 0;
     std::lock_guard<std::mutex> lock(mutex);
     rx.clear();
     tx.clear();
@@ -87,6 +89,8 @@ int libusb_bulk_transfer(libusb_device_handle *, unsigned char endpoint, unsigne
     if (endpoint == 0x01) {  // card OUT endpoint
         std::lock_guard<std::mutex> lock(fake::mutex);
         fake::tx.emplace_back(buffer, buffer + length);
+        if (fake::ack_mode != 2)
+            fake::rx.push_back({0xA5, static_cast<uint8_t>(fake::ack_mode == 1 ? 1 : 0)});
         *actual = length;
         return LIBUSB_SUCCESS;
     }
@@ -121,7 +125,7 @@ std::vector<uint8_t> data_frame(uint32_t id, const std::vector<uint8_t> &payload
     frame[1] = static_cast<uint8_t>(id >> 8);
     frame[2] = static_cast<uint8_t>(id >> 16);
     frame[3] = static_cast<uint8_t>(id >> 24);
-    frame[7] = static_cast<uint8_t>(payload.size());
+    frame[6] = static_cast<uint8_t>(payload.size());
     std::memcpy(frame.data() + 12, payload.data(), payload.size());
     return frame;
 }
@@ -136,6 +140,9 @@ void test_wire_format()
     require(header[10] == 0x2A && header[11] == 0, "tx header sequence and reserved");
     require(UsbFdcan::decode_rx_length(8) == 8, "classic dlc decodes directly");
     require(UsbFdcan::decode_rx_length(13) == 32, "fd dlc 13 decodes to 32 bytes");
+    require(UsbFdcan::decode_rx_length(16) == -1, "invalid dlc rejected");
+    const uint8_t malformed_ack[] = {0xA5, 0, 0, 0};
+    require(!UsbFdcan::is_ack_packet(malformed_ack, 4), "malformed ack rejected");
     const uint8_t ack[] = {0xA5, 0x00, 0xA5, 0x01};
     require(UsbFdcan::is_ack_packet(ack, 4), "ack packet recognized");
     const uint8_t not_ack[] = {0xA5, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
@@ -174,6 +181,8 @@ void test_receive_dispatch()
     std::mutex received_mutex;
     std::vector<std::pair<uint16_t, std::vector<uint8_t>>> received;
     card.listen(0x153, [&](uint16_t id, uint8_t *data, int length) {
+        require(card.transmit(0x120, data, length) == LIBUSB_ERROR_BUSY,
+                "callback send fails immediately without waiting on itself");
         std::lock_guard<std::mutex> lock(received_mutex);
         received.emplace_back(id, std::vector<uint8_t>(data, data + length));
     });
@@ -182,12 +191,21 @@ void test_receive_dispatch()
         fake::rx.push_back(data_frame(0x153, {9, 8, 7, 6, 5, 4, 3, 2}));
         fake::rx.push_back({0xA5, 0x00});                        // flow-control ack
         fake::rx.push_back(data_frame(0x201, {1}));              // not subscribed
+        auto high_id = data_frame(0x10000153, {1,2,3,4,5,6,7,8});
+        fake::rx.push_back(high_id);
+        for (int field : {4, 5, 8, 9}) {
+            auto invalid = data_frame(0x153, {1,2,3,4,5,6,7,8});
+            invalid[field] = 1;
+            fake::rx.push_back(invalid);
+        }
+        auto invalid_dlc = data_frame(0x153, {1,2,3,4,5,6,7,8});
+        invalid_dlc[6] = 16;
+        fake::rx.push_back(invalid_dlc);
         std::vector<uint8_t> truncated = data_frame(0x153, {1, 2, 3, 4, 5, 6, 7, 8});
         truncated.resize(15);                                     // payload cut short
         fake::rx.push_back(std::move(truncated));
     }
-    for (int i = 0; i < 50 && received.empty(); ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
     std::lock_guard<std::mutex> lock(received_mutex);
     require(received.size() == 1, "only the subscribed intact frame is dispatched");
     if (received.size() == 1) {
@@ -195,6 +213,50 @@ void test_receive_dispatch()
         require(received[0].second == std::vector<uint8_t>({9, 8, 7, 6, 5, 4, 3, 2}),
                 "dispatch carries the payload");
     }
+    card.close();
+}
+
+void test_reconnect_and_ack()
+{
+    fake::reset();
+    fake::fail_stage = 2;
+    UsbFdcan card;
+    require(!card.ready(), "startup without card is unready");
+    fake::fail_stage = 0;
+    for (int i = 0; i < 150 && !card.ready(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    require(card.ready(), "card connected after startup is opened");
+    const uint8_t payload[8] = {};
+    fake::ack_mode = 1;
+    require(card.transmit(0x120, payload, 8) == LIBUSB_ERROR_IO, "nonzero ACK is not success");
+    fake::ack_mode = 2;
+    require(card.transmit(0x120, payload, 8) == LIBUSB_ERROR_TIMEOUT, "missing ACK times out");
+    fake::ack_mode = 0;
+    for (int i = 0; i < 150 && !card.ready(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    require(card.ready(), "ACK timeout resets the device");
+    require(card.transmit(0x120, payload, 8) == USB_CAN_OK, "transmit after reset");
+    std::atomic<int> received{0};
+    card.listen(0x153, [&](uint16_t, uint8_t *, int length) { if (length == 8) ++received; });
+    fake::unplugged = true;
+    for (int i = 0; i < 100 && card.ready(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    require(!card.ready(), "disconnect clears ready");
+    fake::fail_stage = 2;
+    fake::unplugged = false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    require(!card.ready(), "failed reopen stays unready");
+    fake::fail_stage = 0;
+    for (int i = 0; i < 150 && !card.ready(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    require(card.ready(), "replug reconnects");
+    {
+        std::lock_guard<std::mutex> lock(fake::mutex);
+        fake::rx.push_back(data_frame(0x153, {1,2,3,4,5,6,7,8}));
+    }
+    for (int i = 0; i < 100 && received == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    require(received == 1, "subscriptions survive reconnect");
     card.close();
 }
 
@@ -235,6 +297,7 @@ int main()
     test_transmit();
     test_receive_dispatch();
     test_open_failures();
+    test_reconnect_and_ack();
     test_factory();
     if (failures == 0) std::cout << "fdcan_transport_test passed" << std::endl;
     return failures == 0 ? 0 : 1;

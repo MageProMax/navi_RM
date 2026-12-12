@@ -3,11 +3,13 @@
 #include <libusb-1.0/libusb.h>
 
 #include <cstring>
+#include <chrono>
 #include <iostream>
 #include <utility>
 
 namespace usb_can_transport {
 namespace {
+thread_local bool in_fdcan_callback = false;
 constexpr uint16_t kFdcanVendorId = 0x0483;
 constexpr uint16_t kFdcanProductId = 0x5740;
 constexpr uint8_t kEndpointIn = 0x81;
@@ -50,13 +52,17 @@ int UsbFdcan::decode_rx_length(uint8_t dlc)
         case 12: return 24;
         case 13: return 32;
         case 14: return 48;
-        default: return 64;
+        case 15: return 64;
+        default: return -1;
     }
 }
 
 bool UsbFdcan::is_ack_packet(const uint8_t *bytes, int received)
 {
-    return received > 0 && received <= 6 && bytes[0] == 0xA5;
+    if (received < 2 || received > 6 || received % 2 != 0) return false;
+    for (int i = 0; i < received; i += 2)
+        if (bytes[i] != 0xA5) return false;
+    return true;
 }
 
 UsbFdcan::UsbFdcan()
@@ -66,20 +72,7 @@ UsbFdcan::UsbFdcan()
         context_ = nullptr;
         return;
     }
-    handle_ = libusb_open_device_with_vid_pid(context_, kFdcanVendorId, kFdcanProductId);
-    if (!handle_) return;
-    ret = libusb_set_auto_detach_kernel_driver(handle_, 1);
-    if (ret != LIBUSB_SUCCESS && ret != LIBUSB_ERROR_NOT_SUPPORTED) return;
-    ret = libusb_claim_interface(handle_, kInterface);
-    if (ret != LIBUSB_SUCCESS) return;
-    claimed_ = true;
-    // Reset queues and the pump lock so state left behind by a previous,
-    // possibly crashed, host session cannot stall reception ("can not rx
-    // when not first start" fix carried by the current firmware).
-    ret = libusb_control_transfer(handle_, 0x21, kRequestQueueReset, 0, 0,
-                                  nullptr, 0, kControlTimeoutMs);
-    if (ret != LIBUSB_SUCCESS) return;
-    ready_ = true;
+    openDevice();
     running_ = true;
     try {
         receiver_ = std::thread(&UsbFdcan::receiveLoop, this);
@@ -89,15 +82,43 @@ UsbFdcan::UsbFdcan()
     }
 }
 
+bool UsbFdcan::openDevice()
+{
+    releaseDevice();
+    handle_ = libusb_open_device_with_vid_pid(context_, kFdcanVendorId, kFdcanProductId);
+    if (!handle_) return false;
+    int ret = libusb_set_auto_detach_kernel_driver(handle_, 1);
+    if (ret != LIBUSB_SUCCESS && ret != LIBUSB_ERROR_NOT_SUPPORTED) return false;
+    ret = libusb_claim_interface(handle_, kInterface);
+    if (ret != LIBUSB_SUCCESS) return false;
+    claimed_ = true;
+    // Reset queues and the pump lock so state left behind by a previous,
+    // possibly crashed, host session cannot stall reception ("can not rx
+    // when not first start" fix carried by the current firmware).
+    ret = libusb_control_transfer(handle_, 0x21, kRequestQueueReset, 0, 0,
+                                  nullptr, 0, kControlTimeoutMs);
+    if (ret != LIBUSB_SUCCESS) return false;
+    if (termination_ >= 0 && libusb_control_transfer(handle_, 0x21,
+            termination_ ? kRequestTerminationOn : kRequestTerminationOff,
+            0, 0, nullptr, 0, kControlTimeoutMs) != LIBUSB_SUCCESS) return false;
+    ready_ = true;
+    return true;
+}
+
 UsbFdcan::~UsbFdcan() { close(); }
 
 int UsbFdcan::transmit(uint16_t id, const uint8_t *data, int length)
 {
+    if (in_fdcan_callback) return LIBUSB_ERROR_BUSY;
     if (length < 0 || length > 8) return USB_CAN_INVALID_LENGTH;
     if (id > 0x7FF) return USB_CAN_INVALID_ID;
     if (length > 0 && !data) return USB_CAN_NULL_PTR;
     std::lock_guard<std::mutex> lock(tx_mutex_);
     if (!ready_.load() || !handle_) return LIBUSB_ERROR_NO_DEVICE;
+    {
+        std::lock_guard<std::mutex> ack_lock(ack_mutex_);
+        ack_received_ = false;
+    }
     std::array<uint8_t, 20> frame{};
     encode_tx_header(frame.data(), id, length, sequence_++);
     if (length) std::memcpy(frame.data() + 12, data, static_cast<size_t>(length));
@@ -105,9 +126,18 @@ int UsbFdcan::transmit(uint16_t id, const uint8_t *data, int length)
     // Synchronous and bounded; the stack buffer outlives the call.
     const int ret = libusb_bulk_transfer(handle_, kEndpointOut, frame.data(),
                                          12 + length, &transferred, kTransferTimeoutMs);
-    if (ret == LIBUSB_ERROR_NO_DEVICE) ready_ = false;
-    if (ret != LIBUSB_SUCCESS) return ret;
-    return transferred == 12 + length ? USB_CAN_OK : LIBUSB_ERROR_IO;
+    if (ret != LIBUSB_SUCCESS || transferred != 12 + length) {
+        ready_ = false;
+        return ret != LIBUSB_SUCCESS ? ret : LIBUSB_ERROR_IO;
+    }
+    std::unique_lock<std::mutex> ack_lock(ack_mutex_);
+    const bool completed = ack_cv_.wait_for(ack_lock, std::chrono::milliseconds(100),
+        [this] { return ack_received_ || !running_ || !ready_; });
+    if (!completed || !ack_received_) {
+        ready_ = false;  // reset queues before another command can be sent
+        return LIBUSB_ERROR_TIMEOUT;
+    }
+    return ack_status_ == 0 ? USB_CAN_OK : LIBUSB_ERROR_IO;
 }
 
 int UsbFdcan::listen(uint16_t id, Callback callback)
@@ -121,10 +151,12 @@ int UsbFdcan::listen(uint16_t id, Callback callback)
 
 int UsbFdcan::set_termination(bool enable)
 {
+    std::lock_guard<std::mutex> lock(tx_mutex_);
     if (!ready_.load() || !handle_) return LIBUSB_ERROR_NO_DEVICE;
     const int ret = libusb_control_transfer(handle_, 0x21,
                                             enable ? kRequestTerminationOn : kRequestTerminationOff,
                                             0, 0, nullptr, 0, kControlTimeoutMs);
+    if (ret == LIBUSB_SUCCESS) termination_ = enable ? 1 : 0;
     return ret == LIBUSB_SUCCESS ? USB_CAN_OK : ret;
 }
 
@@ -132,24 +164,42 @@ void UsbFdcan::close()
 {
     running_ = false;
     ready_ = false;
+    ack_cv_.notify_all();
     // RX reads use a finite timeout, so the receiver exits on its own.
     if (receiver_.joinable()) receiver_.join();
     std::lock_guard<std::mutex> lock(tx_mutex_);
-    if (handle_) {
-        if (claimed_) libusb_release_interface(handle_, kInterface);
-        claimed_ = false;
-        libusb_close(handle_);
-        handle_ = nullptr;
-    }
+    ready_ = false;
+    releaseDevice();
     if (context_) {
         libusb_exit(context_);
         context_ = nullptr;
     }
 }
 
+void UsbFdcan::releaseDevice()
+{
+    if (handle_) {
+        if (claimed_) libusb_release_interface(handle_, kInterface);
+        claimed_ = false;
+        libusb_close(handle_);
+        handle_ = nullptr;
+    }
+}
+
 void UsbFdcan::receiveLoop()
 {
     while (running_) {
+        if (!ready_) {
+            // Short interruptible retry interval, without holding the TX lock.
+            std::unique_lock<std::mutex> wait_lock(ack_mutex_);
+            ack_cv_.wait_for(wait_lock, std::chrono::milliseconds(500),
+                             [this] { return !running_; });
+            wait_lock.unlock();
+            if (!running_) break;
+            std::lock_guard<std::mutex> lock(tx_mutex_);
+            openDevice();
+            continue;
+        }
         int received = 0;
         const int ret = libusb_bulk_transfer(handle_, kEndpointIn, rx_buffer_.data(),
                                              static_cast<int>(rx_buffer_.size()), &received,
@@ -160,29 +210,37 @@ void UsbFdcan::receiveLoop()
         }
         if (ret == LIBUSB_ERROR_NO_DEVICE) {
             ready_ = false;
-            running_ = false;
+            ack_cv_.notify_all();
         } else if (ret != LIBUSB_SUCCESS && ret != LIBUSB_ERROR_TIMEOUT &&
                    ret != LIBUSB_ERROR_INTERRUPTED) {
             // A persistent endpoint error must not busy-loop or report ready.
             ready_ = false;
-            running_ = false;
+            ack_cv_.notify_all();
         }
     }
 }
 
 void UsbFdcan::dispatchFrame(const uint8_t *bytes, int received)
 {
-    if (is_ack_packet(bytes, received)) return;  // flow-control only
+    if (is_ack_packet(bytes, received)) {
+        std::lock_guard<std::mutex> lock(ack_mutex_);
+        // Only one frame is outstanding, so one completion is expected.
+        ack_status_ = 0;
+        for (int i = 1; i < received; i += 2) ack_status_ |= bytes[i];
+        ack_received_ = true;
+        ack_cv_.notify_all();
+        return;
+    }
     if (received < 12) return;
     const uint32_t raw_id = static_cast<uint32_t>(bytes[0]) |
                             (static_cast<uint32_t>(bytes[1]) << 8) |
                             (static_cast<uint32_t>(bytes[2]) << 16) |
                             (static_cast<uint32_t>(bytes[3]) << 24);
-    if (bytes[4] != 0) return;  // extended ids are outside this classic stack
-    const int length = decode_rx_length(bytes[7]);
-    if (12 + length > received) return;  // truncated payload
+    if (raw_id > 0x7FF || bytes[4] != 0 || bytes[5] != 0 ||
+        bytes[8] != 0 || bytes[9] != 0) return;
+    const int length = decode_rx_length(bytes[6]);
+    if (length < 0 || length > 8 || 12 + length != received) return;
     const auto id = static_cast<uint16_t>(raw_id);
-    if (id > 0x7FF) return;
     Callback callback;
     {
         std::lock_guard<std::mutex> lock(callback_mutex_);
@@ -191,12 +249,16 @@ void UsbFdcan::dispatchFrame(const uint8_t *bytes, int received)
     }
     if (callback) {
         try {
+            in_fdcan_callback = true;
             callback(id, rx_buffer_.data() + 12, length);
+            in_fdcan_callback = false;
         } catch (const std::exception &error) {
+            in_fdcan_callback = false;
             std::cerr << "USB-FDCAN callback failed: " << error.what() << std::endl;
             ready_ = false;
             running_ = false;
         } catch (...) {
+            in_fdcan_callback = false;
             ready_ = false;
             running_ = false;
         }

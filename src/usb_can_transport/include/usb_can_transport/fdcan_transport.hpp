@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -18,8 +19,8 @@ namespace usb_can_transport {
 // 0483:5740). Wire format is a 12-byte little-endian header followed by the
 // payload; the header fields are assembled byte-wise, never through padded
 // structs. The device answers every accepted transmission with a short ACK
-// packet (0xA5 ...), which carries flow control for asynchronous senders and
-// is ignored here: synchronous bulk writes are already bounded by USB.
+// packet (0xA5, status). Only one CAN transmission may be outstanding;
+// transmit waits for completion with a bounded timeout.
 // Classic standard data frames only, matching the 0x120/0x153/0x155 traffic
 // of this stack.
 class UsbFdcan final : public CanCard {
@@ -27,6 +28,8 @@ public:
     UsbFdcan();
     ~UsbFdcan() override;
 
+    // Call from the control thread, not from a listen callback (the RX
+    // thread must remain available to consume completion ACKs).
     int transmit(uint16_t id, const uint8_t *data, int length) override;
     int listen(uint16_t id, Callback callback) override;
     // Vendor requests 0x43 (enable) / 0x42 (disable). The card forgets the
@@ -42,6 +45,8 @@ public:
     static bool is_ack_packet(const uint8_t *bytes, int received);
 
 private:
+    bool openDevice();  // caller owns tx_mutex_, except during construction
+    void releaseDevice();
     void receiveLoop();
     void dispatchFrame(const uint8_t *bytes, int received);
 
@@ -54,6 +59,11 @@ private:
     std::thread receiver_;
     std::mutex tx_mutex_;
     std::mutex callback_mutex_;
+    std::mutex ack_mutex_;
+    std::condition_variable ack_cv_;
+    bool ack_received_ = false;
+    uint8_t ack_status_ = 0;
+    int termination_ = -1;  // preserve an explicit setting after reconnect
     std::unordered_map<uint16_t, Callback> callbacks_;
     std::array<uint8_t, 256> rx_buffer_{};
 };
