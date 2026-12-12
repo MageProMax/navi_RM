@@ -1,4 +1,5 @@
 #include "can_twist/usb_can_v2.hpp"
+#include "usb_can_transport/can_card.hpp"
 #include "can_twist/game_state.hpp"
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/twist.hpp>
@@ -41,14 +42,23 @@ public:
         frame_pub_ = create_publisher<std_msgs::msg::UInt8MultiArray>("can_twist/command_frame", 1);
         command_pub_ = create_publisher<geometry_msgs::msg::Twist>("can_twist/commanded_velocity", 10);
         if (!dry_run_) {
-            usb_can_ = std::make_unique<usb_can_v2>();
-            usb_can_->listen(0x153, [this](uint16_t, uint8_t *data, int length) {
-                if (length >= 8) handleGameState(data);
-            });
-            usb_can_->listen(0x155, [this](uint16_t, uint8_t *data, int length) {
-                if (length >= 8) handleRobotState(data);
-            });
-            if (!usb_can_->ready()) RCLCPP_ERROR(get_logger(), "USB-CAN unavailable; motion output inhibited");
+            // Backend picks the USB-CAN card at runtime: usb_can_v2 (default,
+            // unchanged behavior), usb_fdcan (2025 card), or auto (first card
+            // present, preferring the 2025 one).
+            const std::string can_card = declare_parameter<std::string>("can_card", "usb_can_v2");
+            usb_can_ = usb_can_transport::open_can_card(can_card);
+            if (usb_can_) {
+                usb_can_->listen(0x153, [this](uint16_t, uint8_t *data, int length) {
+                    if (length >= 8) handleGameState(data);
+                });
+                usb_can_->listen(0x155, [this](uint16_t, uint8_t *data, int length) {
+                    if (length >= 8) handleRobotState(data);
+                });
+            } else {
+                RCLCPP_ERROR(get_logger(), "Unknown can_card type '%s'", can_card.c_str());
+            }
+            if (!usb_can_ || !usb_can_->ready())
+                RCLCPP_ERROR(get_logger(), "USB-CAN unavailable; motion output inhibited");
         }
         twist_sub_ = create_subscription<geometry_msgs::msg::Twist>(
             "cmd_vel", 1, [this](geometry_msgs::msg::Twist::ConstSharedPtr msg) {
@@ -187,17 +197,17 @@ private:
         own.current_hp = own_.current_HP;
         own.maximum_hp = own_.maximum_HP;
         own.hp_deduction_reason = game_.HP_deduction_reason;
-        own.recovery_rfid = own_.recovery_rfid;
-        own.mid_rfid = own_.mid_rfid;
+        own.recovery_rfid = game_.recovery_rfid;
+        own.mid_rfid = game_.mid_rfid;
         own.power_management_shooter_output = game_.power_management_shooter_output;
         own.recovery_buff = game_.recovery_buff;
-        own.shooter_remain = own_.shooter_remain;
+        own.shooter_remain = game_.shooter_remain;
         own_pub_->publish(own);
         rm_interfaces::msg::AllyPara ally;
         ally.ally_1_robot_hp = ally_.ally_1_robot_HP;
         ally.ally_3_robot_hp = ally_.ally_3_robot_HP;
-        ally.level = ally_.level;
-        ally.offending_robot_id = ally_.offending_robot_id;
+        ally.level = game_.level;
+        ally.offending_robot_id = game_.offending_robot_id;
         ally_pub_->publish(ally);
     }
     bool dry_run_ = false, allow_rotation_ = false;
@@ -211,7 +221,7 @@ private:
     double timeout_ = 0.25, linear_limit_ = 0.5, angular_limit_ = 1.0;
     geometry_msgs::msg::Twist command_;
     int64_t last_command_ = 0;
-    std::unique_ptr<usb_can_v2> usb_can_;
+    std::unique_ptr<usb_can_transport::CanCard> usb_can_;
     GamePara game_{};
     OwnPara own_{};
     AllyPara ally_{};
