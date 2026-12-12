@@ -17,7 +17,7 @@ using namespace usb_can_transport;
 namespace fake {
 std::atomic<int> fail_stage{0};
 std::atomic<bool> unplugged{false};
-std::atomic<int> ack_mode{0};  // 0: success, 1: nonzero status, 2: no reply
+std::atomic<int> ack_mode{0};  // 0: echo TX sequence, 1: batched ACK, 2: no reply
 std::mutex mutex;
 std::deque<std::vector<uint8_t>> rx;
 std::vector<std::vector<uint8_t>> tx;
@@ -89,8 +89,10 @@ int libusb_bulk_transfer(libusb_device_handle *, unsigned char endpoint, unsigne
     if (endpoint == 0x01) {  // card OUT endpoint
         std::lock_guard<std::mutex> lock(fake::mutex);
         fake::tx.emplace_back(buffer, buffer + length);
-        if (fake::ack_mode != 2)
-            fake::rx.push_back({0xA5, static_cast<uint8_t>(fake::ack_mode == 1 ? 1 : 0)});
+        if (fake::ack_mode == 0)
+            fake::rx.push_back({0xA5, buffer[10]});
+        else if (fake::ack_mode == 1)
+            fake::rx.push_back({0xA5, 0x00, 0xA5, 0x80, 0xA5, 0xFF});
         *actual = length;
         return LIBUSB_SUCCESS;
     }
@@ -227,8 +229,12 @@ void test_reconnect_and_ack()
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     require(card.ready(), "card connected after startup is opened");
     const uint8_t payload[8] = {};
+    for (int i = 0; i < 258; ++i)
+        require(card.transmit(0x120, payload, 8) == USB_CAN_OK,
+                "ACK IDs 0..255 and sequence wrap must all release TX credit");
     fake::ack_mode = 1;
-    require(card.transmit(0x120, payload, 8) == LIBUSB_ERROR_IO, "nonzero ACK is not success");
+    require(card.transmit(0x120, payload, 8) == USB_CAN_OK,
+            "batched ACK companion bytes are not error statuses");
     fake::ack_mode = 2;
     require(card.transmit(0x120, payload, 8) == LIBUSB_ERROR_TIMEOUT, "missing ACK times out");
     fake::ack_mode = 0;

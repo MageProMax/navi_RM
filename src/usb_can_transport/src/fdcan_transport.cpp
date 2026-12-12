@@ -137,7 +137,10 @@ int UsbFdcan::transmit(uint16_t id, const uint8_t *data, int length)
         ready_ = false;  // reset queues before another command can be sent
         return LIBUSB_ERROR_TIMEOUT;
     }
-    return ack_status_ == 0 ? USB_CAN_OK : LIBUSB_ERROR_IO;
+    // The companion byte is firmware-defined (e.g. a sequence/credit ID),
+    // not a portable error status. The reference driver releases TX credit
+    // for every valid ACK regardless of that byte's value.
+    return USB_CAN_OK;
 }
 
 int UsbFdcan::listen(uint16_t id, Callback callback)
@@ -225,8 +228,6 @@ void UsbFdcan::dispatchFrame(const uint8_t *bytes, int received)
     if (is_ack_packet(bytes, received)) {
         std::lock_guard<std::mutex> lock(ack_mutex_);
         // Only one frame is outstanding, so one completion is expected.
-        ack_status_ = 0;
-        for (int i = 1; i < received; i += 2) ack_status_ |= bytes[i];
         ack_received_ = true;
         ack_cv_.notify_all();
         return;

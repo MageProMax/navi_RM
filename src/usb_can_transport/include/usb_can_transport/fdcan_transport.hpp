@@ -19,8 +19,8 @@ namespace usb_can_transport {
 // 0483:5740). Wire format is a 12-byte little-endian header followed by the
 // payload; the header fields are assembled byte-wise, never through padded
 // structs. The device answers every accepted transmission with a short ACK
-// packet (0xA5, status). Only one CAN transmission may be outstanding;
-// transmit waits for completion with a bounded timeout.
+// packet (0xA5, firmware-defined ID). Only one CAN transmission may be
+// outstanding; transmit waits for TX credit with a bounded timeout.
 // Classic standard data frames only, matching the 0x120/0x153/0x155 traffic
 // of this stack.
 class UsbFdcan final : public CanCard {
@@ -62,7 +62,6 @@ private:
     std::mutex ack_mutex_;
     std::condition_variable ack_cv_;
     bool ack_received_ = false;
-    uint8_t ack_status_ = 0;
     int termination_ = -1;  // preserve an explicit setting after reconnect
     std::unordered_map<uint16_t, Callback> callbacks_;
     std::array<uint8_t, 256> rx_buffer_{};
