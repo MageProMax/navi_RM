@@ -1,4 +1,5 @@
 #include "usb_can_transport/transport.hpp"
+#include "usb_can_transport/rx_trace.hpp"
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -146,6 +147,7 @@ void UsbCan::receiveLoop()
         int received = 0;
         const int ret = libusb_bulk_transfer(handle_, 0x82, buffer.data(),
                                              buffer.size(), &received, 100);
+        if (received > 0) bngu_can::mark_usb_read();
         if (!running_) break;
         if (received > 0 && (ret == LIBUSB_SUCCESS || ret == LIBUSB_ERROR_TIMEOUT)) {
             decoder_.feed(buffer.data(), received, [this](uint16_t id, uint8_t *data, int length) {

@@ -100,6 +100,8 @@ candump vcan0
 
 ## 可重复软件验证
 
+新增分段延迟、CPU 竞争和慢回调测试，以及管理锁优化的测量结果，见 [PERFORMANCE.md](PERFORMANCE.md)。
+
 ```bash
 cmake -S src/usb_can_transport/standalone -B build-can -DBNGU_BUILD_TESTS=ON
 cmake --build build-can -j

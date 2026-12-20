@@ -27,6 +27,9 @@ public:
     }
     // Called by the bridge main loop. The V3 driver already retries internally.
     void tick() {
+        // TX may be waiting for an ACK. Do not stall the bridge poll/health loop.
+        std::unique_lock<std::mutex> operation(operation_mutex_, std::try_to_lock);
+        if (!operation.owns_lock()) return;
         std::lock_guard<std::mutex> lock(mutex_);
         if (automatic_) {
             // Do not preempt a healthy connection when another card is plugged in.
@@ -53,22 +56,33 @@ public:
     }
     int transmit_before(uint16_t id, const uint8_t* data, int length,
                         int64_t expected_session, int64_t deadline) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (closed_) return LIBUSB_ERROR_NO_DEVICE;
-        if (modern_) return modern_->transmit_before(id, data, length, expected_session, deadline);
-        if (!old_ || !old_->ready()) return LIBUSB_ERROR_NO_DEVICE;
-        if (expected_session != session_ || bngu_can::now_ns() > deadline)
-            return LIBUSB_ERROR_TIMEOUT;
+        // Keep driver lifetime/session changes serialized, but release the state
+        // lock before USB I/O. ready()/session_ns() remain responsive during ACK waits.
+        std::lock_guard<std::mutex> operation(operation_mutex_);
+        UsbFdcan* modern = nullptr;
+        UsbCan* old = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (closed_) return LIBUSB_ERROR_NO_DEVICE;
+            modern = modern_.get();
+            old = old_.get();
+            if (!modern && (!old || !old->ready())) return LIBUSB_ERROR_NO_DEVICE;
+            if (!modern && (expected_session != session_ || bngu_can::now_ns() > deadline))
+                return LIBUSB_ERROR_TIMEOUT;
+        }
+        if (modern) return modern->transmit_before(id, data, length, expected_session, deadline);
         // Old card has no V3 ACK protocol: success here means full USB write.
-        const int result = old_->transmit(id, data, length);
+        const int result = old->transmit(id, data, length);
         if (result != USB_CAN_OK) {
-            old_->close();
+            old->close();
+            std::lock_guard<std::mutex> lock(mutex_);
             session_ = 0;
             next_retry_ = bngu_can::now_ns() + 500000000;
         }
         return result;
     }
     void close() {
+        std::lock_guard<std::mutex> operation(operation_mutex_);
         std::lock_guard<std::mutex> lock(mutex_);
         closed_ = true;
         if (modern_) modern_->close();
@@ -120,6 +134,7 @@ private:
     bool automatic_ = false, legacy_ = false, closed_ = false;
     std::string last_selection_;
     mutable std::mutex mutex_;
+    std::mutex operation_mutex_;
     std::unique_ptr<UsbCan> old_;
     std::unique_ptr<UsbFdcan> modern_;
     Decoder::Callback callback_;

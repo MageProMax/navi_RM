@@ -84,7 +84,7 @@ public:
     bool send(const can_frame& frame) {
         return ::write(fd_, &frame, sizeof(frame)) == sizeof(frame);
     }
-    bool receive(can_frame& frame, int64_t& time_ns) {
+    bool receive(can_frame& frame, int64_t& time_ns, int64_t* receive_end_ns = nullptr) {
         iovec iov{&frame, sizeof(frame)};
         alignas(cmsghdr) char control[CMSG_SPACE(sizeof(timespec))]{};
         msghdr message{};
@@ -97,6 +97,7 @@ public:
             (frame.can_id & ~CAN_SFF_MASK) || frame.len > 8) return false;
         // SCM_TIMESTAMPNS uses CLOCK_REALTIME; convert relative to local clocks.
         time_ns = now_ns();
+        if (receive_end_ns) *receive_end_ns = time_ns;
         for (auto* c = CMSG_FIRSTHDR(&message); c; c = CMSG_NXTHDR(&message, c)) {
             if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_TIMESTAMPNS &&
                 c->cmsg_len >= CMSG_LEN(sizeof(timespec))) {
@@ -116,7 +117,15 @@ private:
 class Client {
 public:
     using Callback = std::function<void(uint16_t, uint8_t*, int)>;
-    explicit Client(const std::string& interface) : raw_(interface) {
+    struct ReceiveTiming {
+        can_frame frame;
+        int64_t kernel_ns, receive_ns, callback_begin_ns, callback_end_ns;
+    };
+    using Observer = std::function<void(const ReceiveTiming&)>;
+    // Optional diagnostic observer runs after the business callback. Keep it short;
+    // its work contributes to the next frame's delay. Empty in production by default.
+    explicit Client(const std::string& interface, Observer observer = {})
+        : raw_(interface), observer_(std::move(observer)) {
         if (setsockopt(raw_.fd(), SOL_CAN_RAW, CAN_RAW_FILTER, nullptr, 0) < 0)
             throw std::runtime_error("cannot initialize CAN filters");
         health_fd_ = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
@@ -198,7 +207,8 @@ private:
             for (int i = 0; i < 64; ++i) {
                 can_frame frame{};
                 int64_t stamp = 0;
-                if (!raw_.receive(frame, stamp)) break;
+                int64_t receive_ns = 0;
+                if (!raw_.receive(frame, stamp, observer_ ? &receive_ns : nullptr)) break;
                 if (!ready() || stamp < session_ || stamp > now_ns()) continue;
                 Callback callback;
                 {
@@ -207,13 +217,18 @@ private:
                     if (it != callbacks_.end()) callback = it->second;
                 }
                 if (callback) {
-                    try { callback(static_cast<uint16_t>(frame.can_id), frame.data, frame.len); }
+                    try {
+                        const auto begin = observer_ ? now_ns() : 0;
+                        callback(static_cast<uint16_t>(frame.can_id), frame.data, frame.len);
+                        if (observer_) observer_({frame, stamp, receive_ns, begin, now_ns()});
+                    }
                     catch (...) { running_ = false; online_ = false; break; }
                 }
             }
         }
     }
     RawSocket raw_;
+    Observer observer_;
     int health_fd_ = -1;
     sockaddr_un server_{};
     std::atomic<bool> running_{true}, online_{false};

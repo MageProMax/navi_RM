@@ -1,4 +1,5 @@
 #include "usb_can_transport/fdcan_transport.hpp"
+#include "usb_can_transport/rx_trace.hpp"
 
 #include <libusb-1.0/libusb.h>
 
@@ -226,6 +227,7 @@ void UsbFdcan::receiveLoop()
         const int ret = libusb_bulk_transfer(handle_, kEndpointIn, rx_buffer_.data(),
                                              static_cast<int>(rx_buffer_.size()), &received,
                                              kTransferTimeoutMs);
+        if (received > 0) bngu_can::mark_usb_read();
         if (!running_) break;
         if (received > 0 && (ret == LIBUSB_SUCCESS || ret == LIBUSB_ERROR_TIMEOUT)) {
             dispatchFrame(rx_buffer_.data(), received);

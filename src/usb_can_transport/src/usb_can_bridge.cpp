@@ -1,5 +1,6 @@
 #include "usb_can_transport/bridge_queue.hpp"
 #include "usb_can_transport/bridge_device.hpp"
+#include "usb_can_transport/rx_trace.hpp"
 
 #include <csignal>
 #include <linux/rtnetlink.h>
@@ -101,6 +102,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error("bridge already running or cannot bind health socket");
         }
         struct FdGuard { int fd; ~FdGuard() { ::close(fd); } } health_guard{health_fd};
+        bngu_can::RxTrace trace;
         usb_can_transport::BridgeDevice usb(card);
         bngu_can::BridgeQueue queue;
         std::atomic<uint64_t> transmitted{0}, failed{0}, dropped{0}, received{0};
@@ -113,10 +115,15 @@ int main(int argc, char** argv) {
         } shutdown{queue, worker, usb};
         // Nonblocking send from the USB callback: no unbounded RX forwarding queue.
         usb.listen_all([&](uint16_t id, uint8_t* bytes, int length) {
+            const auto callback_ns = trace.enabled() ? bngu_can::now_ns() : 0;
             can_frame frame{};
             frame.can_id = id; frame.len = static_cast<uint8_t>(length);
             if (length) std::memcpy(frame.data, bytes, length);
-            if (socket.send(frame)) ++received; else ++dropped;
+            const auto begin_ns = trace.enabled() ? bngu_can::now_ns() : 0;
+            const bool ok = socket.send(frame);
+            const auto end_ns = trace.enabled() ? bngu_can::now_ns() : 0;
+            if (ok) ++received; else ++dropped;
+            if (trace.enabled()) trace.record(frame, callback_ns, begin_ns, end_ns, ok);
         });
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
@@ -163,6 +170,7 @@ int main(int argc, char** argv) {
         queue.stop();
         worker.join();
         usb.close(); // joins USB callbacks before socket and counters are destroyed
+        if (!trace.save()) throw std::runtime_error("cannot save RX trace");
         std::cerr << "bridge: tx=" << transmitted << " failed=" << failed
                   << " dropped=" << dropped << " rx=" << received << '\n';
         return 0;
