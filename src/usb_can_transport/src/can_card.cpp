@@ -1,6 +1,7 @@
 #include "usb_can_transport/can_card.hpp"
 #include "usb_can_transport/fdcan_transport.hpp"
 #include "usb_can_transport/transport.hpp"
+#include "usb_can_transport/socketcan.hpp"
 
 #include <libusb-1.0/libusb.h>
 
@@ -31,8 +32,9 @@ bool card_present(uint16_t vendor_id, uint16_t product_id)
 
 }  // namespace
 
-std::unique_ptr<CanCard> open_can_card(const std::string & type)
+std::unique_ptr<CanCard> open_can_card(const std::string & type, const std::string & interface)
 {
+    if (type == "socketcan") return std::make_unique<SocketCan>(interface);
     if (type == "usb_fdcan") return std::make_unique<UsbFdcan>();
     if (type == "usb_can_v2") {
         return std::make_unique<CanCardAdapter<UsbCan>>(std::make_unique<UsbCan>());

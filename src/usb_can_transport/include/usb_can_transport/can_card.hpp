@@ -59,9 +59,10 @@ private:
 };
 
 // Opens a CAN card by type: "usb_can_v2" (2023 card), "usb_fdcan" (2025
-// card), or "auto" (first card present, preferring the 2025 one). Returns
+// card), "socketcan" (shared bridge), or "auto" (preferring the 2025 one). Returns
 // nullptr only for an unknown type; a card that fails to open is returned
 // unready, matching UsbCan semantics. Callers should check ready().
-std::unique_ptr<CanCard> open_can_card(const std::string & type);
+std::unique_ptr<CanCard> open_can_card(const std::string & type,
+                                      const std::string & interface = "vcan0");
 
 }  // namespace usb_can_transport

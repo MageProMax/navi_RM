@@ -31,7 +31,11 @@ public:
     // Call from the control thread, not from a listen callback (the RX
     // thread must remain available to consume completion ACKs).
     int transmit(uint16_t id, const uint8_t *data, int length) override;
+    int transmit_before(uint16_t id, const uint8_t* data, int length,
+                        int64_t expected_session, int64_t deadline_ns);
     int listen(uint16_t id, Callback callback) override;
+    int listen_all(Callback callback);
+    int64_t session_ns() const { return session_ns_.load(); }
     // Vendor requests 0x43 (enable) / 0x42 (disable). The card forgets the
     // setting at power cycle; firmwares built with the termination-on
     // default keep it closed regardless.
@@ -64,6 +68,8 @@ private:
     bool ack_received_ = false;
     int termination_ = -1;  // preserve an explicit setting after reconnect
     std::unordered_map<uint16_t, Callback> callbacks_;
+    Callback all_callback_;
+    std::atomic<int64_t> session_ns_{0};
     std::array<uint8_t, 256> rx_buffer_{};
 };
 

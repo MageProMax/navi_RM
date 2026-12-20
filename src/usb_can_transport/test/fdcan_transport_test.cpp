@@ -17,14 +17,21 @@ using namespace usb_can_transport;
 namespace fake {
 std::atomic<int> fail_stage{0};
 std::atomic<bool> unplugged{false};
-std::atomic<int> ack_mode{0};  // 0: echo TX sequence, 1: batched ACK, 2: no reply
+std::atomic<bool> old_card{false};
+std::atomic<unsigned> present_mask{0}; // descriptor enumeration: bit0 old, bit1 V3
+std::atomic<bool> enum_error{false};
+std::atomic<int> ack_mode{0};  // 0: echo sequence, 1: batched, 2: no reply, 3: V3 fixed zero
 std::mutex mutex;
 std::deque<std::vector<uint8_t>> rx;
 std::vector<std::vector<uint8_t>> tx;
+std::function<void(const unsigned char*, int)> on_transmit;
 void reset()
 {
     fail_stage = 0;
     unplugged = false;
+    old_card = false;
+    present_mask = 0;
+    enum_error = false;
     ack_mode = 0;
     std::lock_guard<std::mutex> lock(mutex);
     rx.clear();
@@ -42,8 +49,10 @@ int libusb_init(libusb_context **c)
 void libusb_exit(libusb_context *) {}
 libusb_device_handle *libusb_open_device_with_vid_pid(libusb_context *, uint16_t vid, uint16_t pid)
 {
-    if (fake::fail_stage == 2) return nullptr;
-    if (vid != 0x0483 || pid != 0x5740) return nullptr;
+    if (fake::fail_stage == 2 || fake::unplugged) return nullptr;
+    if (fake::old_card) {
+        if (vid != 0x1a86 || pid != 0x55d3) return nullptr;
+    } else if (vid != 0x0483 || pid != 0x5740) return nullptr;
     return reinterpret_cast<libusb_device_handle *>(1);
 }
 void libusb_close(libusb_device_handle *) {}
@@ -60,8 +69,10 @@ int libusb_claim_interface(libusb_device_handle *, int)
 }
 int libusb_release_interface(libusb_device_handle *, int) { return LIBUSB_SUCCESS; }
 int libusb_control_transfer(libusb_device_handle *, uint8_t, uint8_t request, uint16_t, uint16_t,
-                            unsigned char *, uint16_t length, unsigned int)
+                            unsigned char *data, uint16_t length, unsigned int)
 {
+    if (fake::old_card && request == 0x20 && length == 7 && data && data[6] == 8)
+        return fake::fail_stage == 5 ? 6 : length;
     if (length == 0 && (request == 0x40 || request == 0x42 || request == 0x43)) {
         return fake::fail_stage == 5 ? LIBUSB_ERROR_IO : LIBUSB_SUCCESS;
     }
@@ -74,7 +85,7 @@ int libusb_bulk_transfer(libusb_device_handle *, unsigned char endpoint, unsigne
     *actual = 0;
     if (fake::unplugged) return LIBUSB_ERROR_NO_DEVICE;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    if (endpoint == 0x81) {  // card IN endpoint
+    if (endpoint == (fake::old_card ? 0x82 : 0x81)) {
         std::lock_guard<std::mutex> lock(fake::mutex);
         if (fake::rx.empty()) return LIBUSB_SUCCESS;
         const auto &frame = fake::rx.front();
@@ -86,27 +97,38 @@ int libusb_bulk_transfer(libusb_device_handle *, unsigned char endpoint, unsigne
         fake::rx.pop_front();
         return LIBUSB_SUCCESS;
     }
-    if (endpoint == 0x01) {  // card OUT endpoint
+    if (endpoint == (fake::old_card ? 0x02 : 0x01)) {
         std::lock_guard<std::mutex> lock(fake::mutex);
         fake::tx.emplace_back(buffer, buffer + length);
-        if (fake::ack_mode == 0)
+        if (!fake::old_card && fake::ack_mode == 0)
             fake::rx.push_back({0xA5, buffer[10]});
-        else if (fake::ack_mode == 1)
+        else if (!fake::old_card && fake::ack_mode == 1)
             fake::rx.push_back({0xA5, 0x00, 0xA5, 0x80, 0xA5, 0xFF});
+        else if (!fake::old_card && fake::ack_mode == 3)
+            fake::rx.push_back({0xA5, 0x00});
         *actual = length;
+        if (fake::on_transmit) fake::on_transmit(buffer, length);
         return LIBUSB_SUCCESS;
     }
     return LIBUSB_ERROR_OTHER;
 }
 ssize_t libusb_get_device_list(libusb_context *, libusb_device ***list)
 {
-    *list = nullptr;
-    return 0;  // auto mode finds nothing and falls back to the 2023 card
+    if (fake::enum_error) { *list = nullptr; return LIBUSB_ERROR_IO; }
+    static libusb_device* devices[3]{};
+    int count = 0;
+    if (fake::present_mask & 1) devices[count++] = reinterpret_cast<libusb_device*>(1);
+    if (fake::present_mask & 2) devices[count++] = reinterpret_cast<libusb_device*>(2);
+    devices[count] = nullptr;
+    *list = devices;
+    return count;
 }
 void libusb_free_device_list(libusb_device **, int) {}
-int libusb_get_device_descriptor(libusb_device *, libusb_device_descriptor *)
+int libusb_get_device_descriptor(libusb_device *device, libusb_device_descriptor *descriptor)
 {
-    return LIBUSB_ERROR_OTHER;
+    descriptor->idVendor = reinterpret_cast<uintptr_t>(device) == 1 ? 0x1a86 : 0x0483;
+    descriptor->idProduct = reinterpret_cast<uintptr_t>(device) == 1 ? 0x55d3 : 0x5740;
+    return LIBUSB_SUCCESS;
 }
 }
 
@@ -157,6 +179,10 @@ void test_transmit()
     UsbFdcan card;
     require(card.ready(), "card becomes ready with a healthy device");
     const uint8_t payload[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    require(card.transmit_before(0x120, payload, 8, card.session_ns(), 1) == LIBUSB_ERROR_TIMEOUT,
+            "expired bridge command never reaches USB");
+    require(card.transmit_before(0x120, payload, 8, card.session_ns() + 1, INT64_MAX) == LIBUSB_ERROR_TIMEOUT,
+            "old-session command never reaches USB");
     require(card.transmit(0x120, payload, 8) == USB_CAN_OK, "transmit reports success");
     {
         std::lock_guard<std::mutex> lock(fake::mutex);
@@ -182,6 +208,8 @@ void test_receive_dispatch()
     UsbFdcan card;
     std::mutex received_mutex;
     std::vector<std::pair<uint16_t, std::vector<uint8_t>>> received;
+    std::atomic<int> forwarded{0};
+    card.listen_all([&](uint16_t id, uint8_t*, int n) { if (id == 0x201 && n == 1) ++forwarded; });
     card.listen(0x153, [&](uint16_t id, uint8_t *data, int length) {
         require(card.transmit(0x120, data, length) == LIBUSB_ERROR_BUSY,
                 "callback send fails immediately without waiting on itself");
@@ -210,6 +238,7 @@ void test_receive_dispatch()
     std::this_thread::sleep_for(std::chrono::milliseconds(60));
     std::lock_guard<std::mutex> lock(received_mutex);
     require(received.size() == 1, "only the subscribed intact frame is dispatched");
+    require(forwarded == 1, "bridge catch-all receives unsubscribed standard frames");
     if (received.size() == 1) {
         require(received[0].first == 0x153, "dispatch carries the frame id");
         require(received[0].second == std::vector<uint8_t>({9, 8, 7, 6, 5, 4, 3, 2}),

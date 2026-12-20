@@ -42,6 +42,7 @@ public:
     UsbCan &operator=(const UsbCan &) = delete;
     int transmit(uint16_t id, const uint8_t *data, int length);
     int listen(uint16_t id, Callback callback);
+    int listen_all(Callback callback);
     bool ready() const { return ready_.load(); }
     // Idempotent: join receiver before destroying callback owners or resources.
     void close();
@@ -57,6 +58,7 @@ private:
     std::mutex tx_mutex_;
     std::mutex callback_mutex_;
     std::unordered_map<uint16_t, Callback> callbacks_;
+    Callback all_callback_;
     Decoder decoder_;
 };
 }  // namespace usb_can_transport

@@ -154,6 +154,7 @@ void UsbCan::receiveLoop()
                     std::lock_guard<std::mutex> lock(callback_mutex_);
                     const auto it = callbacks_.find(id);
                     if (it != callbacks_.end()) callback = it->second;
+                    else callback = all_callback_;
                 }
                 if (callback) {
                     try {
@@ -179,5 +180,12 @@ void UsbCan::receiveLoop()
             running_ = false;
         }
     }
+}
+
+int UsbCan::listen_all(Callback callback)
+{
+    std::lock_guard<std::mutex> lock(callback_mutex_);
+    all_callback_ = std::move(callback);
+    return USB_CAN_OK;
 }
 }  // namespace usb_can_transport

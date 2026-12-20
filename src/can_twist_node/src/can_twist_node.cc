@@ -46,7 +46,8 @@ public:
             // unchanged behavior), usb_fdcan (2025 card), or auto (first card
             // present, preferring the 2025 one).
             const std::string can_card = declare_parameter<std::string>("can_card", "usb_can_v2");
-            usb_can_ = usb_can_transport::open_can_card(can_card);
+            const auto interface = declare_parameter<std::string>("can_interface", "vcan0");
+            usb_can_ = usb_can_transport::open_can_card(can_card, interface);
             if (usb_can_) {
                 usb_can_->listen(0x153, [this](uint16_t, uint8_t *data, int length) {
                     if (length >= 8) handleGameState(data);

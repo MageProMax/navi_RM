@@ -101,6 +101,8 @@ bool UsbFdcan::openDevice()
     if (termination_ >= 0 && libusb_control_transfer(handle_, 0x21,
             termination_ ? kRequestTerminationOn : kRequestTerminationOff,
             0, 0, nullptr, 0, kControlTimeoutMs) != LIBUSB_SUCCESS) return false;
+    session_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
     ready_ = true;
     return true;
 }
@@ -109,12 +111,22 @@ UsbFdcan::~UsbFdcan() { close(); }
 
 int UsbFdcan::transmit(uint16_t id, const uint8_t *data, int length)
 {
+    return transmit_before(id, data, length, 0, 0);
+}
+
+int UsbFdcan::transmit_before(uint16_t id, const uint8_t *data, int length,
+                             int64_t expected_session, int64_t deadline_ns)
+{
     if (in_fdcan_callback) return LIBUSB_ERROR_BUSY;
     if (length < 0 || length > 8) return USB_CAN_INVALID_LENGTH;
     if (id > 0x7FF) return USB_CAN_INVALID_ID;
     if (length > 0 && !data) return USB_CAN_NULL_PTR;
     std::lock_guard<std::mutex> lock(tx_mutex_);
     if (!ready_.load() || !handle_) return LIBUSB_ERROR_NO_DEVICE;
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (expected_session && (session_ns_ != expected_session || now > deadline_ns))
+        return LIBUSB_ERROR_TIMEOUT;
     {
         std::lock_guard<std::mutex> ack_lock(ack_mutex_);
         ack_received_ = false;
@@ -161,6 +173,13 @@ int UsbFdcan::set_termination(bool enable)
                                             0, 0, nullptr, 0, kControlTimeoutMs);
     if (ret == LIBUSB_SUCCESS) termination_ = enable ? 1 : 0;
     return ret == LIBUSB_SUCCESS ? USB_CAN_OK : ret;
+}
+
+int UsbFdcan::listen_all(Callback callback)
+{
+    std::lock_guard<std::mutex> lock(callback_mutex_);
+    all_callback_ = std::move(callback);
+    return USB_CAN_OK;
 }
 
 void UsbFdcan::close()
@@ -247,6 +266,7 @@ void UsbFdcan::dispatchFrame(const uint8_t *bytes, int received)
         std::lock_guard<std::mutex> lock(callback_mutex_);
         const auto it = callbacks_.find(id);
         if (it != callbacks_.end()) callback = it->second;
+        else callback = all_callback_;
     }
     if (callback) {
         try {
