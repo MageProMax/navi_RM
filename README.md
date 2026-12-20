@@ -55,9 +55,23 @@ ros2 launch sim_bringup sim_nav_3d_total.launch.py \
   navigation_mode:=explore gui:=true use_ui:=true
 ```
 
+**仿真复现实机场地**
+
+默认使用下表中编号为 `2` 的实机地图。编译并加载工作空间后执行以下命令。
+
+```bash
+bash start_sim_prior_nav.sh gui:=true
+# 无界面验收
+python src/rm_bringup/sim_bringup/test/real_prior_sim_smoke.py
+```
+
+仿真读取配套的二维地图、点云、高度裁剪记录和起点，从点云生成并缓存 Gazebo 碰撞网格。
+空目标列表启动时，仿真默认按表格顺序执行全部目标一遍。切换地图和验收步骤见
+[实机地图仿真验证](src/rm_bringup/sim_bringup/README.md)。
+
 **实机：先验地图导航**
 
-用脚本的第一个参数 `1` 或 `2` 选择最近两套处理完成的地图，省略编号时用 `1`。脚本为所选地图加载配对的二维栅格、三维点云和起始位姿，并打开空目标列表的手动导航界面。
+用脚本的第一个参数 `1` 或 `2` 选择最近两套处理完成的地图，省略编号时用 `1`。脚本为所选地图加载配对的二维栅格、三维点云和起始位姿，并打开空目标列表，默认只导航到选中行。
 
 ```bash
 conda activate ros2_env
@@ -80,12 +94,13 @@ Nav2 暂缺新速度时平移归零，底盘在获得自旋许可时原地自旋
 需要关闭时，运行 `bash start_real_prior_nav.sh spin_enabled:=false`。
 地图 `1` 的二维规划使用根据 `map2.pgm` 更新的 `map.pgm`。GICP 定位使用按拟合地面裁剪的 `map.pcd`，
 其中已同步删除二维图擦除区域的点。
-定位器读取同目录的 `height_filter_metadata.json`，按预计地图位姿与拟合地面
-裁剪实时注册扫描，保持相对地面 0.10～1.50 m 的同一高度范围。
+定位器读取同目录的 `height_filter_metadata.json` 获取拟合地面。地图点云保留离地 0.10～1.50 m 的点，
+当前 `real_nav2_params_3d.yaml` 将实时配准扫描的高度范围设为 0.05～1.00 m。
 本地图的 RViz 配置显示 `/localizer/registration_cloud` 裁剪结果；FAST-LIO
 继续使用全量雷达数据计算里程计。移动该地图时须同时保留高度裁剪记录。
 动态避障同时发布 `/scan` 和只用于清除的 `/clearing_cloud`，利用真实地面、顶棚
 回波在障碍高度范围内的射线段清理残留占用和膨胀圈；缺测不当作空地。
+全局代价地图采用 Max 叠加，清除操作只影响动态障碍层，保留先验地图中的障碍及其膨胀区域。
 具体规则与离线验证见 [动态障碍清除](docs/dynamic_obstacle_clearing_20261110.md)。
 脚本使用建图起点和原朝向作为初始位姿。其他场地可按下面的参数启动：
 

@@ -289,9 +289,10 @@ global_costmap:
       obstacle_layer:
         plugin: "real_bringup::ObservedObstacleLayer"
         enabled: True
-        # Free rays clear the live layer; maximum merge preserves prior obstacles.
-        combination_method: 1
-        # Only measured rays may remove prior obstacles, not the robot footprint.
+        # Preserve all prior-map occupancy. Rays clear only this layer's
+        # dynamic observations; FREE_SPACE cannot overwrite the static layer.
+        combination_method: 1  # Max
+        # The robot footprint must not clear prior-map occupancy either.
         footprint_clearing_enabled: False
         observation_sources: scan clearing_cloud
         scan:

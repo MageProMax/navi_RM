@@ -13,8 +13,9 @@ compile_commands.json
 # Python 环境和测试缓存
 .venv/
 __pycache__/
-*.py[co]
+*.py[cod]
 .pytest_cache/
+.ipynb_checkpoints/
 .mypy_cache/
 .ruff_cache/
 .coverage
@@ -33,8 +34,11 @@ rosbag2_*/
 *.lvx2
 
 # 本地配置和编辑器临时文件，地图的 start_pose.env 需要提交
+.codex/
+.agents/
+.aws/
 .env
-.env.local
+.env.*
 .vscode/
 .idea/
 .cache/

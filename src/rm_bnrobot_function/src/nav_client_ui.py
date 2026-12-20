@@ -186,8 +186,12 @@ class NavigationConsole(W.QMainWindow):
         if navigation_mode=='explore':
             self.mode.setCurrentIndex(self.mode.findData('explore'));self.file.clear();self.note('无先验地图模式：等待 SLAM 地图，目标由探索器自动生成')
         elif start_empty:
-            self.mode.setCurrentIndex(self.mode.findData('manual'));self.file.clear();self.loop.setChecked(False)
-            self.note('请添加目标点。多个点可选择按列表巡检或途经点导航。')
+            simulated = node.get_parameter('use_sim_time').value
+            self.mode.setCurrentIndex(self.mode.findData('test' if simulated else 'manual'))
+            self.file.clear()
+            self.loop.setChecked(False)
+            self.note('请添加目标点。开始后将按表格顺序执行全部目标一遍。' if simulated else
+                      '请添加目标点。多个点可选择按列表巡检或途经点导航。')
         elif Path(default).is_file():self.load_file(default)
         self.explore_sub=node.create_subscription(String,'/exploration/status',self.receive_exploration,10)
     def build_ui(self):
@@ -246,13 +250,17 @@ class NavigationConsole(W.QMainWindow):
         ll.addLayout(form)
         self.mode=W.QComboBox()
         for label,mode in (
-            ('测试巡检 · 按列表执行','test'), ('圆周巡检 · 持续绕选中的点','orbit'),
+            ('按列表导航 · 依次执行全部点','test'), ('圆周巡检 · 持续绕选中的点','orbit'),
             ('途经点导航 · 连续通过','through'),
-            ('正式决策 · 补给 / 占领','formal'), ('手动导航 · 单个目标','manual'),
+            ('正式决策 · 补给 / 占领','formal'), ('单点导航 · 仅执行选中行','manual'),
             ('自动探索 · 无先验地图','explore'), ('探索到目标 · 逐段建图前往','explore_goal'),
         ):
             self.mode.addItem(label,mode)
         form.addRow('运行方式',self.mode)
+        self.execution_scope=W.QLabel()
+        self.execution_scope.setTextFormat(QtCore.Qt.PlainText)
+        self.execution_scope.setWordWrap(True)
+        form.addRow('执行范围',self.execution_scope)
         self.orbit_radius=W.QDoubleSpinBox()
         self.orbit_radius.setDecimals(2)
         self.orbit_radius.setRange(.75,5.)
@@ -285,8 +293,6 @@ class NavigationConsole(W.QMainWindow):
         self.loop=W.QCheckBox('循环巡检');self.loop.setChecked(True);form.addRow(self.loop)
         self.wait=W.QDoubleSpinBox();self.wait.setRange(0,3600);self.wait.setValue(1);self.wait.setSuffix(' 秒')
         self.wait_label=W.QLabel('到点停留');form.addRow(self.wait_label,self.wait)
-        self.through_hint=W.QLabel('按表格顺序经过各点，最后一行为终点。')
-        self.through_hint.setWordWrap(True);self.through_hint.hide();form.addRow(self.through_hint)
         self.health=W.QDoubleSpinBox();self.health.setRange(.01,1);self.health.setSingleStep(.05);self.health.setValue(.25);self.health_label=W.QLabel('补给血量阈值');form.addRow(self.health_label,self.health)
         point_header=W.QHBoxLayout()
         point_title=W.QLabel('目标点')
@@ -404,7 +410,20 @@ class NavigationConsole(W.QMainWindow):
         self.wait.setEnabled(mode=='test')
         for control in (self.loop,self.wait,self.wait_label):
             control.setVisible(mode=='test')
-        self.through_hint.setVisible(through)
+        if mode=='test':
+            scope=f'按表格顺序执行全部 {self.table.rowCount()} 个点，选中行仅用于编辑。'
+        elif through:
+            scope='按表格顺序连续经过各点，最后一行为终点。'
+        elif mode in ('manual','explore_goal','orbit'):
+            row=self.table.currentRow()
+            item=self.table.item(row,0) if row>=0 else None
+            name=item.text() if item else '尚未选中目标'
+            scope=f'绕选中的圆心巡检（{name}）。' if orbit else f'只执行选中行（{name}）。'
+        elif mode=='formal':
+            scope='由比赛状态选择目标。'
+        else:
+            scope='由探索器选择目标。'
+        self.execution_scope.setText(scope)
         self.health_label.setVisible(mode=='formal')
         self.health.setVisible(mode=='formal')
         self.health.setEnabled(mode=='formal')
