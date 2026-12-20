@@ -1,6 +1,6 @@
 {
-  "source_dir": "/home/mage/navigation/nav_rm_final/maps_output/20261110_152945/ground_filtered",
-  "edited_image": "/home/mage/navigation/nav_rm_final/maps_output/20261110_152945/ground_filtered/map.pgm",
+  "source_dir": "/home/mage/navigation/nav_rm_dualRadar/maps_output/20261110_152945/ground_filtered",
+  "edited_image": "/home/mage/navigation/nav_rm_dualRadar/maps_output/20261110_152945/ground_filtered/map.pgm",
   "original_image": "/tmp/ground_filtered_mapping.png",
   "baseline_copy": "map_before_edit.pgm",
   "source_pcd_sha256": "d181065753d3ffd292998c5979c4bdd89c16be0b8cd86dfcfbd300da9ab8db99",

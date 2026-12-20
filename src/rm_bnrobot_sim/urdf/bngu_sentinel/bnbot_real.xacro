@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <robot name="bnbot" xmlns:xacro="http://ros.org/wiki/xacro" ns="bnbot">
 
+  <xacro:arg name="dual_lidar" default="false" />
   <!-- 1. 提取可配置参数（后续修改直接改这里，无需动结构） -->
   <xacro:property name="M_PI" value="3.1415926" />  <!-- 通用常量 -->
   
   <!-- 底座参数 -->
-  <xacro:property name="base_length" value="0.633" />  <!-- 长(x) -->
-  <xacro:property name="base_width" value="0.526" />   <!-- 宽(y) -->
+  <xacro:property name="base_length" value="0.5805" />  <!-- 长(x) -->
+  <xacro:property name="base_width" value="0.5805" />   <!-- 宽(y) -->
   <xacro:property name="base_height" value="0.42" />   <!-- 高(z) -->
   <xacro:property name="base_mass" value="5.0" />      <!-- 质量(kg) -->
   <xacro:property name="base_center_z" value="${base_height/2}" />  <!-- 底座中心z坐标（自动计算，避免硬编码） -->
@@ -85,4 +86,16 @@
             rpy="${lidar_install_roll} ${lidar_install_pitch} ${lidar_install_yaw}" />
   </joint>
 
+
+  <!-- Mirror across x-z. Both sensor x axes point forward. -->
+  <xacro:if value="$(arg dual_lidar)">
+    <xacro:mid360 name="mid360_secondary" parent="base_link" topic="/secondary/livox/lidar">
+      <origin xyz="0 ${-lidar_install_y} ${lidar_install_z}" rpy="${-lidar_install_roll} 0 0" />
+    </xacro:mid360>
+    <link name="livox_secondary_frame" />
+    <joint name="secondary_livox_frame_joint" type="fixed">
+      <parent link="mid360_secondary" />
+      <child link="livox_secondary_frame" />
+    </joint>
+  </xacro:if>
 </robot>

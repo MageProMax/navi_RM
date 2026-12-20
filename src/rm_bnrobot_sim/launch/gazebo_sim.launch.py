@@ -38,7 +38,8 @@ def generate_launch_description():
         'initial_pose_yaw', default_value='0.0')
     robot_model = launch_ros.parameter_descriptions.ParameterValue(
         launch.substitutions.Command(['xacro ', LaunchConfiguration('model'),
-                                      ' cmd_vel_topic:=', LaunchConfiguration('cmd_vel_topic')]),
+                                      ' cmd_vel_topic:=', LaunchConfiguration('cmd_vel_topic'),
+                                      ' dual_lidar:=', LaunchConfiguration('dual_lidar')]),
         value_type=str,
     )
     robot_state_node = Node(
@@ -79,6 +80,7 @@ def generate_launch_description():
 
     return launch.LaunchDescription([
         launch.actions.DeclareLaunchArgument('cmd_vel_topic', default_value='cmd_vel'),
+        launch.actions.DeclareLaunchArgument('dual_lidar', default_value='false'),
         model_path_arg,
         world_path_arg,
         gui_arg,

@@ -4,6 +4,8 @@ body_frame: base_link
 body_cloud_frame: base_link
 world_frame: odom
 print_time_cost: false
+# Gazebo supplies sensor timestamps on /clock.
+host_wall_timestamps: false
 
 # Same base_link <-> Mid-360 installation transform as the real robot.
 # LiDAR FOV origin in base_link: [0, 0.22157, 0.33018] m (left side).
@@ -17,7 +19,7 @@ t_bi: [0.011000000, 0.206840878, 0.282513959]
 lidar_filter_num: 1
 lidar_min_range: 0.3
 lidar_max_range: 25.0
-scan_resolution: 0.05
+scan_resolution: 0.10
 map_resolution: 0.1
 
 cube_len: 100

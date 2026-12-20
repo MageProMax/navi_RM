@@ -1,5 +1,12 @@
+<class_libraries>
 <library path="footprint_update_layer">
   <class type="real_bringup::FootprintUpdateLayer" base_class_type="nav2_costmap_2d::Layer">
     <description>Apply queued footprint changes on the costmap update thread under its mutex.</description>
   </class>
 </library>
+<library path="observed_obstacle_layer">
+  <class type="real_bringup::ObservedObstacleLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>Bounded clearing cloud TF retries and observation health reporting.</description>
+  </class>
+</library>
+</class_libraries>

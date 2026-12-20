@@ -15,7 +15,7 @@
 先停止旧 `mapping_3d.launch.py`、独立雷达驱动和单独地图服务，再在已激活 `ros2_env` 的终端执行：
 
 ```bash
-cd /home/mage/navigation/nav_rm_final
+cd /home/mage/navigation/nav_rm_dualRadar
 bash maps_output/real_20261022_144424/edited_synced/start_prior.sh
 ```
 

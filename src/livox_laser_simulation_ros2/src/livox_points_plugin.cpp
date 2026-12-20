@@ -73,10 +73,13 @@ namespace gazebo
 
         node = transport::NodePtr(new transport::Node());
         node->Init(raySensor->WorldName());
-        // PointCloud2 publisher
-        cloud2_pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(curr_scan_topic + "_PointCloud2", 10);
-        // CustomMsg publisher
-        custom_pub = node_->create_publisher<livox_ros_driver2::msg::CustomMsg>(curr_scan_topic, 10);
+        // Match driver xfer_format=0 on the secondary without publishing
+        // two incompatible types on the same topic. Keep legacy primary topics.
+        const bool cloud_only = sdf->HasElement("cloud_only") && sdf->Get<bool>("cloud_only");
+        cloud2_pub = node_->create_publisher<sensor_msgs::msg::PointCloud2>(
+            cloud_only ? curr_scan_topic : curr_scan_topic + "_PointCloud2", 10);
+        if (!cloud_only)
+            custom_pub = node_->create_publisher<livox_ros_driver2::msg::CustomMsg>(curr_scan_topic, 10);
 
         scanPub = node->Advertise<msgs::LaserScanStamped>(curr_scan_topic+"laserscan", 50);
 
@@ -92,7 +95,7 @@ namespace gazebo
         //SendRosTf(sensor_pose, raySensor->ParentName(), raySensor->Name());
         auto physics = world->Physics();
         laserCollision = physics->CreateCollision("multiray", _parent->ParentName());
-        laserCollision->SetName("ray_sensor_collision");
+        laserCollision->SetName(raySensor->Name() + "_ray_collision");
         laserCollision->SetRelativePose(_parent->Pose());
         laserCollision->SetInitialRelativePose(_parent->Pose());
         rayShape.reset(new gazebo::physics::LivoxOdeMultiRayShape(laserCollision));
@@ -203,7 +206,7 @@ namespace gazebo
 
         // Set the number of point cloud data and publish the CustomMsg message
         pp_livox.point_num = count;
-        custom_pub->publish(pp_livox);
+        if (custom_pub) custom_pub->publish(pp_livox);
 
         // Publish PointCloud2 type message
         sensor_msgs::msg::PointCloud2 cloud2;

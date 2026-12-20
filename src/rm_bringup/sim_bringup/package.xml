@@ -16,6 +16,7 @@
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>nav_plan</exec_depend>
 
+  <test_depend>gazebo_msgs</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
 

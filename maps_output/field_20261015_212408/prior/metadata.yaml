@@ -1,4 +1,4 @@
-source: /home/mage/navigation/nav_rm_final/maps_output/field_20261015_212408/pgo
+source: /home/mage/navigation/nav_rm_dualRadar/maps_output/field_20261015_212408/pgo
 poses: PGO poses.txt
 frames: 162
 pcd_points: 163269

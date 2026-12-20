@@ -26,10 +26,38 @@ from build_real_prior_sim import DEFAULT_MAP, build, digest
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--map-dir', type=Path, default=DEFAULT_MAP)
-    parser.add_argument('--output-dir', type=Path, default=ROOT / 'log/real_prior_sim')
+    parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--goal', type=float, nargs=2, action='append', help='Map x y; repeat for a route')
+    parser.add_argument('--center-loop', action='store_true',
+                        help='Drive a dual-lidar fast lap around three central posts and return home')
+    parser.add_argument('--dual-obstacle', action='store_true',
+                        help='Verify a secondary-only cylinder, clearing, and collision-free detour')
+    parser.add_argument('--late-obstacle', action='store_true',
+                        help='With --dual-obstacle, put the cylinder back after the robot starts moving')
+    parser.add_argument('--fast-avoidance', action='store_true', help='Enable the fast Omni MPPI profile')
+    parser.add_argument('--visual', action='store_true',
+                        help='Show Gazebo and RViz during the automated run')
     args = parser.parse_args()
-    directory = args.output_dir.resolve()
+    if args.center_loop:
+        if args.goal or args.dual_obstacle or args.map_dir.resolve() != DEFAULT_MAP.resolve():
+            parser.error('--center-loop uses its own obstacles, route and recorded default map')
+        from center_loop import CenterLoop
+        args.fast_avoidance = True
+    dual = args.dual_obstacle or args.center_loop
+    if args.late_obstacle and not args.dual_obstacle:
+        parser.error('--late-obstacle requires --dual-obstacle')
+    if args.dual_obstacle and (args.goal or args.map_dir.resolve() != DEFAULT_MAP.resolve()):
+        parser.error('--dual-obstacle uses its own goal and the recorded default map')
+    if args.dual_obstacle:
+        from dual_obstacle import DualObstacle
+    default_output = 'dual_avoidance' if args.dual_obstacle else 'real_prior_sim'
+    if args.late_obstacle:
+        default_output += '_late'
+    if args.fast_avoidance:
+        default_output += '_fast'
+    if args.center_loop:
+        default_output = 'center_loop'
+    directory = (args.output_dir or ROOT / 'log' / default_output).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     map_dir = args.map_dir.resolve()
     replica = build(map_dir, map_dir / 'simulation')
@@ -72,12 +100,23 @@ def main():
     previous_yaw = None
     start_wall = time.monotonic()
     log = (directory / 'nodes.log').open('w')
-    command = ['bash', str(ROOT / 'src/rm_bringup/sim_bringup/scripts/start_sim_prior_nav.sh'), 'use_rviz:=false', 'use_ui:=false']
+    visual = str(args.visual).lower()
+    command = ['bash', str(ROOT / 'src/rm_bringup/sim_bringup/scripts/start_sim_prior_nav.sh'),
+               'use_ui:=false', f'gui:={visual}', f'use_rviz:={visual}',
+               'fast_avoidance:=' + str(args.fast_avoidance).lower(),
+               'dual_lidar:=' + str(dual).lower()]
+    if args.center_loop and args.visual:
+        from center_loop import visual_args
+        command.extend(visual_args(map_dir, directory))
     process = subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     rclpy.init()
     node = rclpy.create_node('real_prior_replica_acceptance', parameter_overrides=[Parameter('use_sim_time', value=True)])
     buffer = Buffer()
     listener = TransformListener(buffer, node)
+
+    obstacle = DualObstacle(node, result) if args.dual_obstacle else None
+
+    circuit = CenterLoop(node, result) if args.center_loop else None
 
     def now():
         return node.get_clock().now().nanoseconds * 1e-9
@@ -87,9 +126,13 @@ def main():
 
     def truth_cb(msg):
         nonlocal truth, previous_truth, previous_yaw
+        if obstacle:
+            obstacle.truth(msg)
         truth = [msg.pose.pose.position.x, msg.pose.pose.position.y]
         q = msg.pose.pose.orientation
         yaw = math.atan2(2. * (q.w * q.z + q.x * q.y), 1. - 2. * (q.y * q.y + q.z * q.z))
+        if circuit:
+            circuit.record(msg.header.stamp, truth, yaw)
         if previous_truth and spinning:
             result['spin_distance_m'] += math.dist(truth, previous_truth)
             result['spin_rotation_rad'] += math.atan2(math.sin(yaw - previous_yaw), math.cos(yaw - previous_yaw))
@@ -219,6 +262,48 @@ def main():
             '/global_costmap/global_costmap': ['footprint', 'plugins', 'obstacle_layer.combination_method', 'obstacle_layer.footprint_clearing_enabled', 'obstacle_layer.clearing_cloud.topic'],
             '/spin_navigation_adapter': ['close_wall_mode', 'recovery.enabled'],
         }
+        result['fast_avoidance'] = args.fast_avoidance
+        follow = expected['controller_server']['ros__parameters']['FollowPath']
+        inflation = expected['global_costmap']['global_costmap']['ros__parameters']['inflation_layer']
+        profile = yaml.safe_load(expected_file.with_name('fast_avoidance.yaml').read_text())
+        for key, value in profile['FollowPath'].items():
+            if isinstance(value, dict):
+                contracts['/controller_server'].extend(f'FollowPath.{key}.{k}' for k in value)
+                if args.fast_avoidance:
+                    follow[key].update(value)
+            else:
+                contracts['/controller_server'].append('FollowPath.' + key)
+                if args.fast_avoidance:
+                    follow[key] = value
+        if args.fast_avoidance:
+            inflation.update(profile['global_inflation'])
+            local_map = expected['local_costmap']['local_costmap']['ros__parameters']
+            local_map['inflation_layer'].update(profile['local_inflation'])
+            expected['global_costmap']['global_costmap']['ros__parameters']['update_frequency'] = profile['global_update_hz']
+        contracts['/global_costmap/global_costmap'].append('update_frequency')
+        trees = parameters('/bt_navigator', ['default_nav_to_pose_bt_xml', 'default_nav_through_poses_bt_xml'])
+        result['runtime_parameters']['/bt_navigator'] = trees
+        for filename in trees.values():
+            assert Path(filename).is_file() and Path(filename).name.startswith('fast_') == args.fast_avoidance, filename
+        contracts['/controller_server'].extend('FollowPath.' + key for key in
+                                                ('vx_max', 'vx_min', 'vy_max', 'CostCritic.collision_cost'))
+        for name in ('local_costmap', 'global_costmap'):
+            contracts[f'/{name}/{name}'].extend(['inflation_layer.cost_scaling_factor',
+                                                  'inflation_layer.inflation_radius'])
+        if dual:
+            for name in ('local_costmap', 'global_costmap'):
+                layer = expected[name][name]['ros__parameters']['obstacle_layer']
+                layer['observation_sources'] += ' scan_secondary clearing_cloud_secondary'
+                keys = contracts['/' + name + '/' + name]
+                if 'obstacle_layer.observation_sources' not in keys:
+                    keys.append('obstacle_layer.observation_sources')
+                for src in ('scan', 'clearing_cloud'):
+                    other = src + '_secondary'
+                    layer[other] = dict(layer[src], topic='/' + other, sensor_frame='mid360_secondary')
+                    keys.extend('obstacle_layer.' + other + '.' + k for k in
+                                ('topic', 'sensor_frame', 'marking', 'clearing', 'data_type'))
+            expected['spin_navigation_adapter']['ros__parameters']['dual_lidar'] = True
+            contracts['/spin_navigation_adapter'].append('dual_lidar')
         for name, keys in contracts.items():
             actual = parameters(name, ['use_sim_time'] + keys)
             result['runtime_parameters'][name] = actual
@@ -249,6 +334,23 @@ def main():
         x, y, yaw = replica['initial_pose']
         # Leave the nearby starting wall before testing the swept spin envelope.
         goals = args.goal or [(x + 1., y - 2.), (x + 1., y), (x, y)]
+        if dual:
+            for frame, sign in [('livox_frame', 1), ('livox_secondary_frame', -1)]:
+                pose = buffer.lookup_transform('base_link', frame, Time()).transform
+                assert abs(pose.translation.y - sign*.22157) < 1e-5
+                assert abs(pose.translation.x) < 1e-5 and abs(pose.translation.z-.33018) < 1e-5
+                assert abs(pose.rotation.x + sign*math.sin(.7854/2)) < 1e-5
+        if circuit:
+            circuit.spawn(service, wait)
+            goals = [*circuit.ROUTE, (x, y)]
+        if obstacle:
+            obstacle.spawn(service, pump, wait)
+            obstacle.remove(service, wait)
+            pump(.5)
+            if not args.late_obstacle:
+                obstacle.spawn(service, pump, wait)
+            obstacle.tracking = True
+            goals = [obstacle.GOAL]
         hp(400)
         pump(.5)
         for index, (gx, gy) in enumerate(goals):
@@ -264,7 +366,10 @@ def main():
                 return [s for s in statuses[marker:]
                         if abs(s.target.goal_x - gx) < 1e-6 and abs(s.target.goal_y - gy) < 1e-6]
             wait(lambda: any(s.active for s in current_statuses()), 30, 'client dispatch')
-            if index == 1:
+            if args.late_obstacle:
+                wait(lambda: obstacle.pose[1] <= -.40, 30, 'robot moving toward cylinder site')
+                obstacle.spawn(service, pump, wait)
+            if index == 1 and not circuit:
                 wait(lambda: frames and math.hypot(*struct.unpack('<hhhh', frames[-1][1])[:2]) > 50.,
                      30, 'translation before hit')
                 hp(399)
@@ -280,8 +385,18 @@ def main():
             print(json.dumps(measurement), flush=True)
             if state != 'complete' or measurement['truth_error_m'] >= .35 or measurement['localization_error_m'] >= .20:
                 result['failures'].append(measurement)
+            if circuit and state != 'complete':
+                raise AssertionError(f'Center loop failed at goal {index + 1}')
             wait(lambda: not spinning, 120, 'spin expiry')
-        if len(goals) > 1:
+        if obstacle:
+            obstacle.finish()
+            assert 'passing_x_m' in obstacle.stats, 'Robot never passed the cylinder'
+            assert obstacle.stats['min_clearance_m'] > .02, obstacle.stats
+            print('Detour clearance (m):', obstacle.stats['min_clearance_m'], flush=True)
+        if circuit:
+            pump(.5)
+            circuit.finish()
+        elif len(goals) > 1:
             assert result['spin_distance_m'] > .3, result['spin_distance_m']
             assert result['spin_rotation_rad'] > 8., result['spin_rotation_rad']
             assert any(9. < duration < 11. for duration in spin_durations), spin_durations
@@ -334,7 +449,7 @@ def main():
         if rclpy.ok():
             rclpy.shutdown()
     assert result['source_unchanged'], 'Original map inputs changed'
-    print('PASS real-map replica: UI client, LIO/GICP, Nav2, CAN, truth accuracy, spin and stop', flush=True)
+    print('PASS real-map replica: UI client, LIO/GICP, Nav2, CAN, truth accuracy and stop', flush=True)
 
 
 if __name__ == '__main__':

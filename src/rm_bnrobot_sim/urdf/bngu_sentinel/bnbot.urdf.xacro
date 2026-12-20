@@ -1,5 +1,6 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="bngu_sentinel">
+    <xacro:arg name="dual_lidar" default="false" />
     <xacro:arg name="cmd_vel_topic" default="cmd_vel" />
     <xacro:include filename="$(find rm_bnrobot_sim)/urdf/bngu_sentinel/base.urdf.xacro" />
     <!-- 传感器组件 -->
@@ -14,14 +15,17 @@
     <xacro:include filename="$(find rm_bnrobot_sim)/urdf/bngu_sentinel/actuator/wheel_s.urdf.xacro" />
 
     
-    <xacro:base_xacro length="0.633" width="0.526" height="0.21" />
+    <xacro:base_xacro length="0.5805" width="0.5805" height="0.21" />
     
     <!-- 传感器 -->
     <xacro:laser_xacro xyz="0 0 0.257" />
     <!-- Mid-360 FOV 原点：车体左侧 0.22157 m，无前向偏移；base_link 以地面为 z=0。
          雷达 x 轴向前，z 轴向左上方，沿用约 45 度倾角（roll=-0.7854）。 -->
+    <xacro:property name="lidar_install_y" value="0.22157" />
+    <xacro:property name="lidar_install_z" value="0.33018" />
+    <xacro:property name="lidar_install_roll" value="-0.7854" />
     <xacro:mid360 name="mid360" topic="/livox/lidar">
-        <origin xyz="0 0.22157 0.33018" rpy="-0.7854 0 0" />
+        <origin xyz="0 ${lidar_install_y} ${lidar_install_z}" rpy="${lidar_install_roll} 0 0" />
     </xacro:mid360>
 
     <!-- 兼容 Livox 驱动的点云 frame id。 -->
@@ -60,4 +64,16 @@
     <xacro:bngu_sentinel_ros2_control />
     <xacro:include filename="$(find rm_bnrobot_sim)/urdf/bngu_sentinel/plugins/gazebo_sensor_plugin.xacro" />
     <xacro:gazebo_sensor_plugin /> 
+
+  <!-- Mirror across x-z. Both sensor x axes point forward. -->
+  <xacro:if value="$(arg dual_lidar)">
+    <xacro:mid360 name="mid360_secondary" parent="base_link" topic="/secondary/livox/lidar" frame="livox_secondary_frame" cloud_only="true">
+      <origin xyz="0 ${-lidar_install_y} ${lidar_install_z}" rpy="${-lidar_install_roll} 0 0" />
+    </xacro:mid360>
+    <link name="livox_secondary_frame" />
+    <joint name="secondary_livox_frame_joint" type="fixed">
+      <parent link="mid360_secondary" />
+      <child link="livox_secondary_frame" />
+    </joint>
+  </xacro:if>
 </robot>

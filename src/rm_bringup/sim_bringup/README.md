@@ -6,7 +6,7 @@
 ```bash
 conda activate ros2_env
 source /opt/ros/humble/setup.bash
-colcon build --packages-select ros2_livox_simulation rm_bnrobot_sim rm_bnrobot_nav sim_bringup
+colcon build --packages-select ros2_livox_simulation rm_bnrobot_sim real_bringup rm_bnrobot_nav sim_bringup
 source install/setup.bash
 ros2 run sim_bringup start_sim_prior_nav.sh gui:=true
 ```
@@ -45,7 +45,79 @@ LIO 参数只保留仿真静止接触振动的加速度离散阈值差异：实�
 截距约为 0.14 m，导致受 0.08 m 偏移约束的地面拟合失败，并产生地面障碍。
 这次修改不扩大地面过滤高度或改变障碍高度区间。
 
-自动验收：
+## 双雷达避障验收
+
+`sim_nav_3d_total.launch.py` 及 `start_sim_prior_nav.sh` 默认使用 `dual_lidar:=true`。
+传入 `dual_lidar:=false` 会同时关闭副传感器、投影和副观测源，运动检查随之切回单雷达。
+Gazebo 中有两套独立的 MID-360 射线。FAST-LIO 只读取左侧点云和 IMU。
+右侧点云从 `/secondary/livox/lidar` 转到 `base_link` 再过滤。
+RViz 中 `Primary scan` 为青色，`Secondary scan` 为橙色。
+
+在已加载 ros2_env 和 ROS 工作区的项目根目录执行
+
+```bash
+python src/rm_bringup/sim_bringup/test/real_prior_sim_smoke.py --dual-obstacle
+```
+
+可加 `--visual` 同时观察 Gazebo 和 RViz。脚本会自行启动仿真，无须提前启动导航。
+它校验镜像 TF、两套扫描和清除话题、局部与全局四个观测源以及仿真 CAN。
+然后在 (0.22, -1.56) m 生成半径 0.21 m、高 0.36 m 的圆柱，要求停车阶段只有副扫描命中，
+两张地图都出现障碍。移除后等待两张图清除，再放回圆柱，发送 (0.45, -2.95) m 目标。
+用 Gazebo 真值逐帧计算圆柱到实际朝向矩形底盘的间隙，要求超过 2 cm，验证到达和急停。
+结果写到 `log/dual_avoidance/result.json`，包含 `dual_obstacle.truth_track_xy` 轨迹及最小间隙。
+这个测试固定使用复刻场地和目标，不能搭配 `--goal` 或其他地图。
+
+## 中场绕圈并返航
+
+在项目根目录激活 `ros2_env`，加载 ROS 和当前工作区后运行
+
+```bash
+python src/rm_bringup/sim_bringup/test/real_prior_sim_smoke.py --center-loop --visual
+```
+
+此模式自动开启双雷达、快速避障和仿真 CAN。Gazebo 在复刻场地生成五根高 0.48 m 的圆柱，
+其中三根位于中间通道，两根位于入口和下方转弯处。小车经下方入口，沿左侧上行，
+绕过顶部后沿右侧下行，再经入口返回初始位置。各段由 Nav2 规划，两次经过入口使用同一目标。
+圆柱只存在于本次仿真，先验地图保持不变。坐标和路线见 [center_loop.py](test/center_loop.py)。
+
+RViz 的绿色轨迹来自 Gazebo 真值，仅用于显示。去掉 `--visual` 可无界面运行。
+任务会检查车辆绕中部三根圆柱各顺时针一圈、车身与五根圆柱的最小间隙、回程误差及急停，
+随后退出。默认结果文件为 `log/center_loop/result.json`，其中
+`center_loop.trajectory_txyyaw` 依次记录仿真时间、x、y 和偏航角。
+如需保留多次记录，用 `--output-dir` 分别指定输出目录。
+
+## 快速绕障对照
+
+从项目根目录运行下列四组仿真。脚本依次执行，每次自动启动和退出 Gazebo。
+
+```bash
+test_script=src/rm_bringup/sim_bringup/test/real_prior_sim_smoke.py
+python "$test_script" --dual-obstacle
+python "$test_script" --dual-obstacle --fast-avoidance
+python "$test_script" --dual-obstacle --late-obstacle
+python "$test_script" --dual-obstacle --late-obstacle --fast-avoidance
+```
+
+`--late-obstacle` 等车身中心越过 y = −0.40 m 才请求放回圆柱。圆柱随后保持静止。
+`spawn_ack_xy` 记录 Gazebo 确认放置时的车身坐标。各组输出目录依次为
+`log/dual_avoidance`、`log/dual_avoidance_fast`、`log/dual_avoidance_late` 和
+`log/dual_avoidance_late_fast`。重复实验可用 `--output-dir` 指定新目录。
+
+`result.json` 的 `dual_obstacle.passage` 统计 y 从 −0.50 到 −2.55 m 的通过时间、实际路程、
+平均合速度、低于 0.25 m/s 的时长及三处速度指令的均值。测速使用 Gazebo 真值和仿真时间，
+以两端的过线时刻插值，排除起步和到站刹车。`approach` 统计 −0.50 至 −0.96 m，
+`near` 统计圆柱中心前后各 0.60 m。`min_clearance_m` 是整个绕行过程中采样到的最小车身间隙。
+`speed_samples` 按 `speed_columns` 标注的顺序记录仿真时间和三个话题最近收到的指令合速度，
+与 `truth_track_xy` 一一对应。
+
+快速模式的[参数文件](../real_bringup/config/fast_avoidance.yaml)只覆盖部分设置。
+全局代价地图以 5 Hz 更新，行为树以 3 Hz 请求重规划。全局和局部膨胀层都提前计入障碍代价，
+MPPI 增大横纵向采样范围，更重视沿路径推进，允许适度偏离路径。请同时比较速度和间隙。
+修改参数后用 `colcon build --packages-select real_bringup` 重建并重新加载工作区。
+
+## 原单雷达验收
+
+下面的回归测试显式关闭双雷达。
 
 ```bash
 python src/rm_bringup/sim_bringup/test/real_prior_sim_smoke.py

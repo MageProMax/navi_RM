@@ -1,0 +1,20 @@
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateViaPoints">
+      <PipelineSequence name="PlanAndFollowRoute">
+        <RateController hz="1.0">
+          <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="ViaPoints"/>
+        </RateController>
+        <!-- Plan through every unvisited point before advancing the route. Track
+             progress every tick so a point passed between replans stays passed. -->
+        <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="0.20"
+                           global_frame="map" robot_base_frame="nav_base_link"/>
+        <FollowPath path="{path}" controller_id="FollowPath"/>
+      </PipelineSequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <Delay delay_msec="1000"><AlwaysSuccess/></Delay>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

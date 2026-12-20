@@ -1,5 +1,5 @@
 {
-  "source_world": "/home/mage/navigation/nav_rm_final/src/rm_bnrobot_sim/world/custom_room.world",
+  "source_world": "/home/mage/navigation/nav_rm_dualRadar/src/rm_bnrobot_sim/world/custom_room.world",
   "world_sha256": "370ca05101580941e53678b9b5542a550585df6fbb43770246b3687b076c8514",
   "method": "SDF collision geometry; world axes equal map axes",
   "frame": "map",

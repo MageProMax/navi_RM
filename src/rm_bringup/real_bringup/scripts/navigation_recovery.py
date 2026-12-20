@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded recovery policy; all poses/grid coordinates are in odom, outputs in body.
+"""Bounded recovery policy; poses, grid coordinates, and retreat velocity are in odom.
 
 A map overlap is evidence of a localization/costmap problem, not permission to
 cross a physical wall. Every escape also needs fresh, observed live clearance.
@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import math
 import numpy as np
 from scipy.ndimage import distance_transform_edt
+from robot_geometry import RobotGeometry
 
 
 @dataclass
@@ -22,12 +23,15 @@ class RecoveryConfig:
     retreat_timeout: float = 8.
     cooldown: float = 8.
     max_attempts: int = 3
-    radius: float = .47
+    radius: float = RobotGeometry().spin_radius
     progress_distance: float = .20
 
     def validate(self):
         if any(not math.isfinite(v) or v<=0 for v in self.__dict__.values()):raise ValueError('Recovery limits must be finite and positive')
-        if not .45<=self.radius<=.8 or self.spin_speed>.6 or self.retreat_speed>.15 or self.retreat_distance>.6 or self.max_attempts>10 or self.max_attempts!=int(self.max_attempts):raise ValueError('Unsafe recovery bounds')
+        if (not RobotGeometry().spin_radius <= self.radius <= .8 or self.spin_speed > .6 or
+                self.retreat_speed > .15 or self.retreat_distance > .6 or
+                self.max_attempts > 10 or self.max_attempts != int(self.max_attempts)):
+            raise ValueError('Unsafe recovery bounds')
 
 
 class Grid:
@@ -97,6 +101,7 @@ class Decision:
     vy: float = 0.
     wz: float = 0.
     reason: str = ''
+    allow_continuous_spin: bool = False
 
 
 class Recovery:
@@ -108,12 +113,13 @@ class Recovery:
     def cancel(self):
         self.state='idle';self.bad_since=None;self.overlap_since=None;self.last_yaw=None
 
-    def finish(self,now,pose,reason):
+    def finish(self,now,pose,reason,*,allow_continuous_spin=False):
         self.state='cooldown';self.until=now+self.config.cooldown;self.progress_pose=pose[:2]
         self.bad_since=None;self.overlap_since=None
-        return Decision('replanning',override=True,reason=reason)
+        return Decision('replanning', override=True, reason=reason,
+                        allow_continuous_spin=allow_continuous_spin)
 
-    def tick(self,now,enabled,goal,pose,grid,points,path_valid):
+    def tick(self,now,enabled,goal,pose,grid,points,path_valid,*,permit_overlap_retreat=True):
         cfg=self.config
         if now<self.last_now:self.cancel();self.until=now+cfg.cooldown
         self.last_now=now
@@ -127,13 +133,20 @@ class Recovery:
             self.cancel();return Decision('unknown_robot_cell',override=True,reason='Robot cell is unknown or outside local costmap')
         if self.state=='spin':
             if overlap:return self.finish(now,pose,'Map overlap interrupted spin')
+            if path_valid:
+                return self.finish(now, pose, 'Valid path restored; resume original goal',
+                                   allow_continuous_spin=True)
             if any(math.hypot(x,y)<cfg.radius for x,y in points):return self.finish(now,pose,'Obstacle interrupted spin')
             self.angle+=math.atan2(math.sin(pose[2]-self.last_yaw),math.cos(pose[2]-self.last_yaw));self.last_yaw=pose[2]
-            if self.angle>=cfg.spin_angle or now-self.started>=cfg.spin_timeout:return self.finish(now,pose,'Spin complete; replan original goal')
+            if abs(self.angle)>=cfg.spin_angle or now-self.started>=cfg.spin_timeout:
+                return self.finish(now, pose, 'Spin complete; replan original goal',
+                                   allow_continuous_spin=True)
             return Decision('spin',True,True,wz=cfg.spin_speed,reason='No usable path or progress')
         if self.state=='retreat':
             travelled=math.hypot(pose[0]-self.start_pose[0],pose[1]-self.start_pose[1])
-            if (not overlap and travelled>=.06) or travelled>=self.distance or now-self.started>=cfg.retreat_timeout:return self.finish(now,pose,'Escape finished; replan original goal')
+            if (not overlap and travelled>=.06) or travelled>=self.distance or now-self.started>=cfg.retreat_timeout:
+                return self.finish(now, pose, 'Escape finished; replan original goal',
+                                   allow_continuous_spin=not overlap)
             c,s=math.cos(pose[2]),math.sin(pose[2]);ux=c*self.direction[0]+s*self.direction[1];uy=-s*self.direction[0]+c*self.direction[1]
             if travel_clearance((ux,uy),points,cfg.radius)<.06 or not observed_corridor((ux,uy),points,min(.15,max(.06,self.distance-travelled)),cfg.radius):return self.finish(now,pose,'New obstacle or unobserved escape corridor')
             # Re-evaluate the remaining MAP segment after every map update.
@@ -142,18 +155,31 @@ class Recovery:
                 sample,new_depth=grid.sample(pose[0]+self.direction[0]*d,pose[1]+self.direction[1]*d)
                 if sample==255 or new_depth>previous+grid.resolution*.1:return self.finish(now,pose,'Map no longer supports escape')
                 previous=new_depth
-            return Decision('retreat',True,True,ux*cfg.retreat_speed,uy*cfg.retreat_speed,reason='Move toward observed free area')
+            return Decision('retreat', True, True,
+                            self.direction[0] * cfg.retreat_speed,
+                            self.direction[1] * cfg.retreat_speed,
+                            reason='Move toward observed free area')
         if self.state=='blocked':
             if not overlap:return self.finish(now,pose,'Overlap cleared')
             if now-self.started>=2.:return self.finish(now,pose,'No observed escape corridor')
             return Decision('blocked',True,True,reason='No safe observed direction; holding')
+        if path_valid and not overlap:
+            # An externally restrained robot may make no displacement despite a
+            # usable path. Keep controller commands active instead of spinning.
+            self.bad_since=None;self.overlap_since=None;self.progress_pose=pose[:2]
+            self.attempts=0
+            return Decision('monitoring',reason='路径有效，继续跟随')
         if self.progress_pose is None:self.progress_pose=pose[:2]
         progress=math.hypot(pose[0]-self.progress_pose[0],pose[1]-self.progress_pose[1])
         if progress>=cfg.progress_distance:
             self.bad_since=None;self.attempts=0;self.progress_pose=pose[:2]
+        if overlap and not permit_overlap_retreat:
+            # Keep Nav2 available for replanning without backing on map evidence alone.
+            self.overlap_since=None
+            return Decision('holding_map_overlap',override=True)
         if overlap:self.overlap_since=now if self.overlap_since is None else self.overlap_since
         else:self.overlap_since=None
-        # A fresh path with no physical progress can still be unusable to MPPI.
+        # Only a missing/unusable path starts the stalled-path recovery timer.
         self.bad_since=now if self.bad_since is None else self.bad_since
         if now<self.until:return Decision('cooldown',override=overlap)
         if self.attempts>=cfg.max_attempts:return Decision('exhausted',override=overlap,reason='Recovery attempt limit reached')
@@ -161,7 +187,8 @@ class Recovery:
             escape=escape_direction(grid,pose,points,cfg);self.attempts+=1;self.started=now;self.start_pose=pose
             if escape is None:self.state='blocked';return Decision('blocked',True,True,reason='No safe observed escape direction')
             self.direction,self.distance=escape;self.state='retreat'
-            return self.tick(now,enabled,goal,pose,grid,points,path_valid)
+            return self.tick(now,enabled,goal,pose,grid,points,path_valid,
+                             permit_overlap_retreat=permit_overlap_retreat)
         if overlap:return Decision('confirming_overlap',override=True)
         if now-self.bad_since>=cfg.no_path_timeout:
             if any(math.hypot(x,y)<cfg.radius for x,y in points):return Decision('rotation_blocked',override=not path_valid,reason='Live obstacle inside swept radius; keep following a valid path')

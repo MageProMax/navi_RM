@@ -210,7 +210,7 @@ local_costmap:
       width: 8
       height: 8
       resolution: 0.05
-      footprint: "[[0.3165, 0.263], [0.3165, -0.263], [-0.3165, -0.263], [-0.3165, 0.263]]"
+      footprint: "[[0.29025, 0.29025], [0.29025, -0.29025], [-0.29025, -0.29025], [-0.29025, 0.29025]]"
       footprint_padding: 0.02
 
       plugins: ["obstacle_layer", "inflation_layer"]
@@ -246,7 +246,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_link
       use_sim_time: False
-      footprint: "[[0.3165, 0.263], [0.3165, -0.263], [-0.3165, -0.263], [-0.3165, 0.263]]"
+      footprint: "[[0.29025, 0.29025], [0.29025, -0.29025], [-0.29025, -0.29025], [-0.29025, 0.29025]]"
       footprint_padding: 0.02
       resolution: 0.05
       track_unknown_space: true
@@ -568,7 +568,7 @@ velocity_smoother:
 #       height: 8
 #       resolution: 0.05
 #       #robot_radius: 0.12
-#       footprint: "( (0.3165, 0.263), (0.3165, -0.263), (-0.3165, -0.263), (-0.3165, 0.263) )"
+#       footprint: "( (0.29025, 0.29025), (0.29025, -0.29025), (-0.29025, -0.29025), (-0.29025, 0.29025) )"
 
 #       plugins: ["voxel_layer", "inflation_layer"]
 #       inflation_layer:
@@ -609,7 +609,7 @@ velocity_smoother:
 #       robot_base_frame: base_link
 #       use_sim_time: False
 #       #robot_radius: 0.12
-#       footprint: "( (0.3165, 0.263), (0.3165, -0.263), (-0.3165, -0.263), (-0.3165, 0.263) )"
+#       footprint: "( (0.29025, 0.29025), (0.29025, -0.29025), (-0.29025, -0.29025), (-0.29025, 0.29025) )"
 #       resolution: 0.05
 #       track_unknown_space: true
 #       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
@@ -909,7 +909,7 @@ velocity_smoother:
 #       width: 8
 #       height: 8
 #       resolution: 0.05
-#       footprint: "( (0.3165, 0.263), (0.3165, -0.263), (-0.3165, -0.263), (-0.3165, 0.263) )"
+#       footprint: "( (0.29025, 0.29025), (0.29025, -0.29025), (-0.29025, -0.29025), (-0.29025, 0.29025) )"
 #       plugins: ["voxel_layer", "inflation_layer"]
 #       inflation_layer:
 #         plugin: "nav2_costmap_2d::InflationLayer"
@@ -945,7 +945,7 @@ velocity_smoother:
 #       global_frame: map
 #       robot_base_frame: base_link
 #       use_sim_time: False
-#       footprint: "( (0.3165, 0.263), (0.3165, -0.263), (-0.3165, -0.263), (-0.3165, 0.263) )"
+#       footprint: "( (0.29025, 0.29025), (0.29025, -0.29025), (-0.29025, -0.29025), (-0.29025, 0.29025) )"
 #       resolution: 0.05
 #       track_unknown_space: true
 #       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]

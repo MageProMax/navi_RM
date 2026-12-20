@@ -29,6 +29,13 @@ int main() {
         history.push({1.+i*.1,t,scan},.5,10);
     }
     const auto accumulated=history.latestBodyCloud();
+    require(!history.stationary(), "Moving scans admitted to stationary recovery");
+    ScanHistory resting;
+    for (int i=0; i<5; ++i)
+        resting.push({1.+i*.1,pose(.003f*i,0,.004f*i),world},.5,10);
+    require(resting.stationary(), "Small stationary pose noise disabled recovery");
+    resting.push({1.5,pose(.003,0,.1),world},.5,10);
+    require(!resting.stationary(), "Rotating chassis admitted to stationary recovery");
     CloudType expected; pcl::transformPointCloud(*world,expected,history.scans.back().odom_body.inverse());
     require(accumulated->size()==world->size()*4,"history lost scans");
     for(std::size_t i=0;i<accumulated->size();++i)
@@ -40,6 +47,19 @@ int main() {
     require(history.scans.size()==1,"clock rollback not reset");
     history.push({.3,pose(3,0,0),world},.5,10);
     require(history.scans.size()==1,"odometry jump not reset");
+    ScanHistory stepped;
+    for (const double step : {-.418, .466}) {
+        stepped.clear();
+        stepped.push({10.,pose(0,0,0),world,1000.},.5,10);
+        stepped.push({10.1,pose(0,0,.03),world,1000.001},.5,10);
+        require(stepped.scans.size()==2,"normal receipt jitter cleared history");
+        stepped.push({10.2,pose(0,0,.06),world,1000.+step},.5,10);
+        require(stepped.scans.size()==1,"monotonic scan stamps hid a host clock step");
+        require(!sameReceiptClock(1000.,stepped.scans.back().host_clock_offset),
+                "in-flight result survived a change of clock epoch");
+        stepped.push({10.3,pose(0,0,.09),world,1000.+step},.5,10);
+        require(stepped.scans.size()==2,"new clock epoch never refilled");
+    }
     const auto path=std::filesystem::temp_directory_path()/ ("registration_test_"+std::to_string(getpid())+".pcd");
     pcl::io::savePCDFileBinary(path.string(),*world);
     for(const auto method : {"icp","gicp"}) {
@@ -111,6 +131,26 @@ int main() {
         require(band.loadMap(path.string())&&!band.heightFilterEnabled(),"map change retained stale height filter");
         band.setInput(source,body);require(band.selectedInputPoints()==source->size(),"uncropped map lost input points");
     }
+    // Live-only bounds must not alter the cropped prior map metadata.
+    {std::ofstream out(metadata);out<<R"({"plane":{"a":0,"b":0,"c_m":0},"minimum_height_m":0.1,"maximum_height_m":1.5})";}
+    ICPConfig live_config;live_config.live_minimum_height=.05;live_config.live_maximum_height=1.;
+    live_config.refine_scan_resolution=0.;live_config.rough_scan_resolution=0.;
+    ICPLocalizer live(live_config);
+    require(live.loadMap(cropped_path.string()),"live height override map load failed");
+    auto low_returns=std::make_shared<CloudType>();
+    for(float height:{.04f,.05f,.06f,.09f,.12f,1.f,1.01f,1.4f,1.6f}) {
+        PointType p;p.x=1.;p.y=0.;p.z=height;p.intensity=1.;low_returns->push_back(p);
+    }
+    live.setInput(low_returns);
+    require(live.selectedInputPoints()==5,"Live 0.05-1.0 m band dropped boundary points or retained out-of-band points");
+    ICPLocalizer original(ICPConfig{});
+    require(original.loadMap(cropped_path.string()),"original metadata reload failed");
+    original.setInput(low_returns);
+    require(original.selectedInputPoints()==4,"live override changed the stored map height band");
+    bool rejected=false;
+    try {auto invalid=live_config;invalid.live_maximum_height=.01;ICPLocalizer bad(invalid);}
+    catch(const std::invalid_argument &) {rejected=true;}
+    require(rejected,"inverted live override was accepted");
     std::filesystem::remove_all(folder);
     std::filesystem::remove(path);
     std::cout<<"PASS motion compensation, history reset/bounds, ICP/GICP pose recovery, overlap rejection\n";

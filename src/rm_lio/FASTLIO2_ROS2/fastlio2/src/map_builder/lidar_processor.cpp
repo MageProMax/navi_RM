@@ -97,6 +97,10 @@ void LidarProcessor::incrCloudMap()
     PointVec point_no_need_downsample;
     for (int i = 0; i < size; i++)
     {
+        // Returns modeled by the fixed floor already have a reference plane.
+        // Re-inserting them would redo the voxel search on every frame.
+        if (m_fixed_floor_point[i])
+            continue;
         const PointType &p = m_cloud_down_lidar->points[i];
         Eigen::Vector3d point(p.x, p.y, p.z);
         point = state.r_wi * (state.r_il * point + state.t_il) + state.t_wi;
@@ -150,8 +154,10 @@ void LidarProcessor::initCloudMap(PointVec &point_vec)
     m_ikdtree->Build(point_vec);
 }
 
-void LidarProcessor::process(SyncPackage &package)
+void LidarProcessor::process(SyncPackage &package, const FlatGround *flat_ground,
+                             std::optional<GroundObservation> ground)
 {
+    m_ground = std::move(ground);
     // m_kf->setLossFunction([&](State &s, SharedState &d)
     //                       { updateLossFunc(s, d); });
     // m_kf->setStopFunction([&](const V21D &delta) -> bool
@@ -171,8 +177,20 @@ void LidarProcessor::process(SyncPackage &package)
     m_cloud_down_world->resize(size);m_norm_vec->resize(size);
     m_effect_cloud_lidar->resize(size);m_effect_norm_vec->resize(size);
     m_nearest_points.resize(size);m_point_selected_flag.resize(size);
+    m_fixed_floor_point.resize(size);
+    m_plane_matches.clear();
+    m_plane_matches.resize(size);
     trimCloudMap();
-    m_measurement_updated=m_kf->update();
+    state_constraint velocity_constraint;
+    if (m_ground && flat_ground && !package.imus.empty()) {
+        const V3D gyro = package.imus.back().gyro;
+        velocity_constraint = [this, flat_ground, gyro](const State &state, M21D &H, V21D &b) {
+            if (m_ground_points >= 30) {
+                flat_ground->constrainVelocity(state, gyro, H, b);
+            }
+        };
+    }
+    m_measurement_updated=m_kf->update(velocity_constraint);
     // Do not reinforce a scan that could not be registered.
     if(m_measurement_updated)incrCloudMap();
 }
@@ -180,9 +198,10 @@ void LidarProcessor::process(SyncPackage &package)
 void LidarProcessor::updateLossFunc(State &state, SharedState &share_data)
 {
     int size = m_cloud_down_lidar->size();
+    int ground_points = 0;
 #ifdef MP_EN
     omp_set_num_threads(MP_PROC_NUM);
-#pragma omp parallel for
+#pragma omp parallel for reduction(+:ground_points)
 #endif
     for (int i = 0; i < size; i++)
     {
@@ -194,20 +213,39 @@ void LidarProcessor::updateLossFunc(State &state, SharedState &share_data)
         point_world.y = point_world_vec(1);
         point_world.z = point_world_vec(2);
         point_world.intensity = point_body.intensity;
-        std::vector<float> point_sq_dist(m_config.near_search_num);
         auto &points_near = m_nearest_points[i];
-        m_ikdtree->Nearest_Search(point_world, m_config.near_search_num, points_near, point_sq_dist);
-        if (points_near.size() >= static_cast<size_t>(m_config.near_search_num) && point_sq_dist[m_config.near_search_num - 1] <= 5)
-            m_point_selected_flag[i] = true;
-        else
-            m_point_selected_flag[i] = false;
-        if (!m_point_selected_flag[i])
+        m_fixed_floor_point[i] = m_ground && m_ground->contains(point_body_vec);
+        if (m_fixed_floor_point[i]) {
+            // These floor points are measured against the fixed datum once.
+            // Matching them to the estimated map would reinforce floor tilt.
+            points_near.clear();
+            const double residual = point_world_vec.z() - m_ground->world_height;
+            m_point_selected_flag[i] = std::abs(residual) <= .15;
+            if (m_point_selected_flag[i]) {
+                auto &normal = m_norm_vec->points[i];
+                normal.x = 0.;
+                normal.y = 0.;
+                normal.z = 1.;
+                normal.intensity = residual;
+                ++ground_points;
+            }
             continue;
-
-        Eigen::Vector4d pabcd;
+        }
+        // Iterations of one scan see the same map. Re-linearize the residual
+        // on the same local plane for small shifts, and rematch larger ones.
+        auto &match = m_plane_matches[i];
+        if (!match.valid || (point_world_vec - match.query).squaredNorm() > .01*.01) {
+            thread_local std::vector<float> point_sq_dist;
+            m_ikdtree->Nearest_Search(point_world, m_config.near_search_num, points_near, point_sq_dist);
+            match.query = point_world_vec;
+            match.valid = points_near.size() >= static_cast<size_t>(m_config.near_search_num) &&
+                point_sq_dist[m_config.near_search_num - 1] <= 5 &&
+                esti_plane(points_near, 0.1, match.plane);
+        }
         m_point_selected_flag[i] = false;
-        if (esti_plane(points_near, 0.1, pabcd))
+        if (match.valid)
         {
+            const auto &pabcd = match.plane;
             double pd2 = pabcd(0) * point_world_vec(0) + pabcd(1) * point_world_vec(1) + pabcd(2) * point_world_vec(2) + pabcd(3);
             double s = 1 - 0.9 * std::fabs(pd2) / std::sqrt(point_body_vec.norm());
             if (s > 0.9)
@@ -231,6 +269,7 @@ void LidarProcessor::updateLossFunc(State &state, SharedState &share_data)
         effect_feat_num++;
     }
     m_effective_points=effect_feat_num;
+    m_ground_points = ground_points;
     m_translation_ratio=0.;
     if (effect_feat_num < 20)
     {

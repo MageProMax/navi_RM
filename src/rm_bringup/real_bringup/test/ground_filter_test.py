@@ -16,6 +16,16 @@ def floor(a=.035,b=-.02,c=.01):
 
 
 class GroundFilterTest(unittest.TestCase):
+    def test_one_sided_distant_floor_without_near_returns(self):
+        x,y=np.meshgrid(np.linspace(2.,4.,31),np.linspace(-1.5,1.5,31))
+        ground=np.column_stack((x.ravel(),y.ravel(),(.025*x-.01*y).ravel()))
+        obstacle=np.array([[2.5,0.,.025*2.5+.05],[3.,1.,.025*3.-.01+.12]])
+        plane=estimate_ground(np.vstack((ground,obstacle)))
+        self.assertIsNotNone(plane)
+        corrected=relative_height(np.vstack((ground,obstacle)),plane)
+        self.assertLess(np.abs(corrected[:-2,2]).max(),1e-6)
+        np.testing.assert_allclose(corrected[-2:,2],[.05,.12],atol=1e-6)
+
     def test_tilted_floor_rejected_but_low_obstacle_preserved(self):
         ground=floor()
         self.assertTrue(np.any((ground[:,2]>=.1)&(ground[:,2]<=.5)))

@@ -11,6 +11,8 @@ def generate_launch_description():
     nav = get_package_share_directory('rm_bnrobot_nav')
     sim = get_package_share_directory('rm_bnrobot_sim')
     defaults = {
+        'dual_lidar': 'false',
+        'fast_avoidance': 'false',
         'navigation_mode': 'prior',
         'pgo_params_file': os.path.join(bringup, 'config', 'exploration_pgo.yaml'),
         'localizer_backend': 'gicp',
@@ -22,6 +24,9 @@ def generate_launch_description():
         'patrol_mode': 'formal',
         'patrol_file': PathJoinSubstitution([get_package_share_directory('nav_plan'), 'config', 'patrol', PythonExpression(["'custom_room_test.yaml' if '", LaunchConfiguration('patrol_mode'), "' == 'test' else 'custom_room.yaml'"])]),
         'use_nav_plan': 'false', 'use_sim_time': 'false', 'use_fast_lio': 'true', 'use_rviz': 'true',
+        'flat_ground_constraint': 'false',
+        'continuous_spin_enabled': 'false',
+        'nav_linear_velocity_scale': '1.0',
         'map': os.path.join(nav, 'maps', 'room.yaml'),
         'pcd_map': os.path.join(nav, 'maps', 'pcd', 'simmap_normal.pcd'),
         'param_file': os.path.join(bringup, 'config', 'real_nav2_params_3d.yaml'),
@@ -32,7 +37,8 @@ def generate_launch_description():
     }
     declared = [launch.actions.DeclareLaunchArgument(k, default_value=v) for k,v in defaults.items()]
     description = launch_ros.parameter_descriptions.ParameterValue(
-        launch.substitutions.Command(['xacro ', LaunchConfiguration('model')]), value_type=str)
+        launch.substitutions.Command(['xacro ', LaunchConfiguration('model'),
+                                      ' dual_lidar:=', LaunchConfiguration('dual_lidar')]), value_type=str)
     robot = launch_ros.actions.Node(
         package='robot_state_publisher', executable='robot_state_publisher',
         parameters=[{'robot_description': description,

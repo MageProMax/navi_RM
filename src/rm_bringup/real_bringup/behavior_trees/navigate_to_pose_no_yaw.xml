@@ -3,27 +3,31 @@
   <BehaviorTree ID="MainTree">
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
-        <RateController hz="1.0">
-          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
-            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
-            <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
-          </RecoveryNode>
+        <RateController hz="0.5">
+          <Sequence>
+            <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+              <ComputePathToPose goal="{goal}" path="{planned_path}" planner_id="GridBased"/>
+              <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+            </RecoveryNode>
+            <Fallback>
+              <SmoothPath unsmoothed_path="{planned_path}" smoothed_path="{path}"
+                          smoother_id="simple_smoother" max_smoothing_duration="0.05"
+                          check_for_collisions="true"/>
+              <SetBlackboard value="{planned_path}" output_key="path"/>
+            </Fallback>
+          </Sequence>
         </RateController>
         <RecoveryNode number_of_retries="1" name="FollowPath">
           <FollowPath path="{path}" controller_id="FollowPath"/>
-          <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+          <!-- Give the 5 Hz local map one update before retrying with its observations intact. -->
+          <Delay delay_msec="250"><AlwaysSuccess/></Delay>
         </RecoveryNode>
       </PipelineSequence>
       <ReactiveFallback name="RecoveryFallback">
         <GoalUpdated/>
-        <RoundRobin name="RecoveryActions">
-          <Sequence name="ClearingActions">
-            <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
-            <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
-          </Sequence>
-          <Wait wait_duration="5"/>
-          <BackUp backup_dist="0.30" backup_speed="0.05"/>
-        </RoundRobin>
+        <!-- Keep obstacle observations across control failures. The next pipeline
+             attempt computes a fresh path after several 5 Hz map updates. -->
+        <Delay name="WaitBeforeReplan" delay_msec="1000"><AlwaysSuccess/></Delay>
       </ReactiveFallback>
     </RecoveryNode>
   </BehaviorTree>

@@ -20,6 +20,9 @@ def generate_launch_description():
         nav_path, 'maps', 'pcd', 'simmap_normal.pcd')
 
     declared_arguments = [
+        launch.actions.DeclareLaunchArgument('fast_avoidance', default_value='false', choices=['true', 'false'],
+                                             description='Use the fast Omni MPPI detour profile'),
+        launch.actions.DeclareLaunchArgument('dual_lidar', default_value='true', choices=['true', 'false']),
         launch.actions.DeclareLaunchArgument(
             'world', default_value=default_world),
         launch.actions.DeclareLaunchArgument(
@@ -56,6 +59,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(sim_path, 'launch', 'gazebo_sim.launch.py')),
         launch_arguments={
+            'dual_lidar': LaunchConfiguration('dual_lidar'),
             'world': LaunchConfiguration('world'),
             'model': LaunchConfiguration('model'),
             'gui': LaunchConfiguration('gui'),
@@ -71,6 +75,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(nav_path, 'launch', 'nav_load_3d.launch.py')),
         launch_arguments={
+            'dual_lidar': LaunchConfiguration('dual_lidar'),
             'map': LaunchConfiguration('map'),
             'pcd_map': LaunchConfiguration('pcd_map'),
             'use_sim_time': 'true',
@@ -79,6 +84,7 @@ def generate_launch_description():
             'ui_start_empty': LaunchConfiguration('ui_start_empty'),
             'obstacle_cloud_topic': LaunchConfiguration('obstacle_cloud_topic'),
             'param_file': LaunchConfiguration('param_file'),
+            'fast_avoidance': LaunchConfiguration('fast_avoidance'),
             'lio_config': LaunchConfiguration('lio_config'),
             'rviz_config_file': LaunchConfiguration('rviz_config_file'),
             'navigation_mode': LaunchConfiguration('navigation_mode'),

@@ -86,6 +86,7 @@ struct SyncPackage
 {
     Vec<IMUData> imus;
     CloudType::Ptr cloud;
+    Vec<uint8_t> lidar_tags;
     double cloud_start_time = 0.0;
     double cloud_end_time = 0.0;
 };

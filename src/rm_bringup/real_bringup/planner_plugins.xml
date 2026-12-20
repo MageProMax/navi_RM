@@ -1,0 +1,5 @@
+<library path="endpoint_checked_navfn">
+  <class type="real_bringup::EndpointCheckedNavfn" base_class_type="nav2_core::GlobalPlanner">
+    <description>Navfn with a Euclidean endpoint distance limit using the planner tolerance.</description>
+  </class>
+</library>

@@ -1,0 +1,5 @@
+<library path="continuous_progress_checker">
+  <class type="real_bringup::ContinuousProgressChecker" base_class_type="nav2_core::ProgressChecker">
+    <description>Keep following a valid path when external contact temporarily prevents displacement.</description>
+  </class>
+</library>

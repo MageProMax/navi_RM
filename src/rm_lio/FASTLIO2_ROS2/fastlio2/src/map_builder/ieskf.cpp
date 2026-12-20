@@ -75,7 +75,7 @@ void IESKF::predict(const Input &inp, double dt, const M12D &Q)
     m_P = m_F * m_P * m_F.transpose() + m_G * Q * m_G.transpose();
 }
 
-bool IESKF::update()
+bool IESKF::update(const state_constraint &constraint)
 {
     State predict_x = m_x;
     const M21D predict_P = m_P;
@@ -109,6 +109,9 @@ bool IESKF::update()
 
         H.block<12, 12>(0, 0) += shared_data.H;
         b.block<12, 1>(0, 0) += shared_data.b;
+        if (constraint) {
+            constraint(m_x, H, b);
+        }
 
         Eigen::LDLT<M21D> solver(H);
         if(solver.info()!=Eigen::Success || !solver.isPositive()) {m_x=predict_x;m_P=predict_P;return false;}

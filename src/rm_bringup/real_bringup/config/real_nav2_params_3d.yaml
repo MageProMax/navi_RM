@@ -10,22 +10,28 @@
     odom_topic: /fastlio2/lio_odom
     map_frame: map
     local_frame: odom
-    update_hz: 5.0
+    update_hz: 2.0
+    map_cloud_publish_hz: 0.5
     registration_method: gicp
     covariance_neighbors: 20
     rough_correspondence_distance: 1.0
     refine_correspondence_distance: 0.5
     min_inlier_ratio: 0.5
+    live_minimum_height: 0.05  # Live registration cloud height above ground, metres.
+    live_maximum_height: 1.0
     accumulation_seconds: 0.5
     accumulation_max_frames: 10
     accumulation_voxel: 0.08
     accumulation_max_points_per_frame: 30000
     sync_tolerance: 0.02
+    registration_timeout: 2.0  # Maximum age of the last successful registration.
+    registration_ready_matches: 3  # Consecutive accepted scans before motion starts or resumes.
     max_scan_age: 0.5
     # Maximum registration correction relative to this scan's LIO prediction.
     # Initial/manual relocalization bypasses these tracking-only limits.
     max_tracking_translation: 0.30  # metres; tune using real recordings
     max_tracking_rotation: 0.1745329252  # radians, 10 degrees in 3D
+    stationary_reacquisition: true  # Require repeated strong matches after tracking expires.
     planar_tf: true
     auto_relocalize: true
     map_path: ""  # Overridden by real_nav_3d.launch.py.
@@ -113,8 +119,8 @@ bt_navigator_navigate_to_pose_rclcpp_node:
 controller_server:
   ros__parameters:
     use_sim_time: False
-    # MPPI model_dt=0.05 requires a matching 20 Hz controller period.
-    controller_frequency: 20.0
+    # Keep MPPI model_dt matched to the 15 Hz controller; horizon remains 2 s.
+    controller_frequency: 15.0
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.001
     min_theta_velocity_threshold: 0.0
@@ -123,11 +129,9 @@ controller_server:
     goal_checker_plugins: ["general_goal_checker"] # "precise_goal_checker"
     controller_plugins: ["FollowPath"]
 
-    # Progress checker parameters (translation only; yaw is controlled externally).
+    # External contact may hold the chassis; lack of displacement alone is not failure.
     progress_checker:
-      plugin: "nav2_controller::SimpleProgressChecker"
-      required_movement_radius: 0.15
-      movement_time_allowance: 10.0
+      plugin: "real_bringup::ContinuousProgressChecker"
     # Goal checker parameters
     #precise_goal_checker:
     #  plugin: "nav2_controller::SimpleGoalChecker"
@@ -145,9 +149,9 @@ controller_server:
     # The adapter publishes the oriented body footprint, or a swept disk while spinning.
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
-      time_steps: 40
-      model_dt: 0.05
-      batch_size: 1200
+      time_steps: 30
+      model_dt: 0.0666666667
+      batch_size: 800
       iteration_count: 1
       vx_std: 0.20
       vy_std: 0.20
@@ -207,8 +211,8 @@ local_costmap:
   local_costmap:
     ros__parameters:
       transform_tolerance: 0.3
-      update_frequency: 10.0
-      publish_frequency: 10.0
+      update_frequency: 5.0
+      publish_frequency: 2.0
       global_frame: odom
       robot_base_frame: nav_base_link
       use_sim_time: False
@@ -216,12 +220,12 @@ local_costmap:
       width: 8
       height: 8
       resolution: 0.05
-      # Physical 0.633 x 0.526 m body plus 0.02 m per side. The adapter
+      # Physical 0.5805 x 0.5805 m body plus 0.02 m per side. The adapter
       # rotates this polygon into nav_base_link and expands it during spin.
-      footprint: "[[-0.3365,-0.283],[0.3365,-0.283],[0.3365,0.283],[-0.3365,0.283]]"
+      footprint: "[[-0.31025,-0.31025],[0.31025,-0.31025],[0.31025,0.31025],[-0.31025,0.31025]]"
       footprint_padding: 0.0  # Already included in the polygon.
 
-      plugins: ["footprint_update", "obstacle_layer", "inflation_layer"]
+      plugins: ["footprint_update", "static_layer", "obstacle_layer", "inflation_layer"]
       footprint_update:
         plugin: "real_bringup::FootprintUpdateLayer"
       inflation_layer:
@@ -229,8 +233,11 @@ local_costmap:
         cost_scaling_factor: 30.0
         inflation_radius: 0.5  # Covers both rectangle and the temporary spin disk.
       obstacle_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
+        plugin: "real_bringup::ObservedObstacleLayer"
         enabled: True
+        # dual_lidar:=true adds scan_secondary and clearing_cloud_secondary
+        # with the mirrored sensor origin in navigation_3d_core.launch.py.
+        combination_method: 1  # Clear live obstacles without overwriting the prior map.
         observation_sources: scan clearing_cloud
         scan:
           topic: /scan
@@ -253,7 +260,7 @@ local_costmap:
           marking: False
           clearing: True
           observation_persistence: 0.0
-          expected_update_rate: 0.3
+          expected_update_rate: 0.6
           min_obstacle_height: -0.5
           max_obstacle_height: 2.0
           raytrace_min_range: 0.0
@@ -269,12 +276,12 @@ global_costmap:
   global_costmap:
     ros__parameters:
       transform_tolerance: 0.3
-      update_frequency: 3.0
-      publish_frequency: 3.0
+      update_frequency: 5.0
+      publish_frequency: 1.0
       global_frame: map
       robot_base_frame: nav_base_link
       use_sim_time: False
-      footprint: "[[-0.3365,-0.283],[0.3365,-0.283],[0.3365,0.283],[-0.3365,0.283]]"
+      footprint: "[[-0.31025,-0.31025],[0.31025,-0.31025],[0.31025,0.31025],[-0.31025,0.31025]]"
       footprint_padding: 0.0
       resolution: 0.05
       track_unknown_space: true
@@ -282,13 +289,15 @@ global_costmap:
       footprint_update:
         plugin: "real_bringup::FootprintUpdateLayer"
       obstacle_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
+        plugin: "real_bringup::ObservedObstacleLayer"
         enabled: True
         # Preserve all prior-map occupancy. Rays clear only this layer's
         # dynamic observations; FREE_SPACE cannot overwrite the static layer.
         combination_method: 1  # Max
         # The robot footprint must not clear prior-map occupancy either.
         footprint_clearing_enabled: False
+        # dual_lidar:=true adds scan_secondary and clearing_cloud_secondary
+        # with the mirrored sensor origin in navigation_3d_core.launch.py.
         observation_sources: scan clearing_cloud
         scan:
           topic: /scan
@@ -310,7 +319,7 @@ global_costmap:
           marking: False
           clearing: True
           observation_persistence: 0.0
-          expected_update_rate: 0.3
+          expected_update_rate: 0.6
           min_obstacle_height: -0.5
           max_obstacle_height: 2.0
           raytrace_min_range: 0.0
@@ -322,8 +331,10 @@ global_costmap:
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 30.0
-        inflation_radius: 0.5
+        # Give global routes a gradual preference for clearance on wide aisles.
+        # Hard collision costs still come from the footprint and occupied cells.
+        cost_scaling_factor: 7.0
+        inflation_radius: 0.8
       always_send_full_costmap: True
 
 map_server:
@@ -343,18 +354,24 @@ map_saver:
 
 planner_server:
   ros__parameters:
-    expected_planner_frequency: 5.0  # 降低频率
+    expected_planner_frequency: 2.0
     use_sim_time: False
-    planner_plugins: ["GridBased"]
+    planner_plugins: ["GridBased", "ViaPoints"]
     GridBased:
-      plugin: "nav2_navfn_planner/NavfnPlanner"
-      tolerance: 0.5 # 放宽路径偏差（适配旋转后的位置，原0.5→0.8）
+      plugin: "real_bringup::EndpointCheckedNavfn"
+      tolerance: 0.2 # 目标搜索容差，同时严格校验路径末端到目标的直线距离（米）
       use_astar: true
       allow_unknown: true
+    ViaPoints:
+      plugin: "real_bringup::EndpointCheckedNavfn"
+      tolerance: 0.0
+      use_astar: true
+      allow_unknown: false
 
 smoother_server:
   ros__parameters:
     use_sim_time: False
+    robot_base_frame: nav_base_link
     smoother_plugins: ["simple_smoother"]
     simple_smoother:
       plugin: "nav2_smoother::SimpleSmoother"
@@ -392,7 +409,7 @@ robot_state_publisher:
 waypoint_follower:
   ros__parameters:
     use_sim_time: False
-    loop_rate: 20
+    loop_rate: 10
     stop_on_failure: false
     waypoint_task_executor_plugin: "wait_at_waypoint"
     wait_at_waypoint:
@@ -403,13 +420,13 @@ waypoint_follower:
 velocity_smoother:
   ros__parameters:
     use_sim_time: False
-    smoothing_frequency: 20.0
+    smoothing_frequency: 50.0  # Interpolate 15 Hz controller commands at the chassis output rate.
     scale_velocities: False
     feedback: "OPEN_LOOP"
     # Keep these limits identical to MPPI. Angular velocity is hard-disabled.
     max_velocity: [0.50, 0.50, 0.0]
     min_velocity: [-0.50, -0.50, 0.0]
-    max_accel: [1.0, 1.0, 0.0]
+    max_accel: [0.65, 0.65, 0.0]
     max_decel: [-1.0, -1.0, 0.0]
     odom_topic: "odom"
     odom_duration: 0.1
@@ -419,6 +436,14 @@ velocity_smoother:
 
 spin_navigation_adapter:
   ros__parameters:
+    # Scale navigation translation before the lidar clearance checks.
+    rectangular_spin: true  # Cover the padded chassis corners.
+    # Physical translation at point goals: v <= distance / approach time.
+    goal_approach_time: 1.0
+    goal_approach_accel: 1.0  # m/s² for acceleration and anticipatory clearance braking.
+    goal_clearance_time: 0.75  # Anticipate obstacles along commanded translation (seconds).
+    require_observation_health: true
+    require_transport_ready: true
     close_wall_mode: true
     recovery.enabled: true
     recovery.no_path_timeout: 8.0
@@ -431,5 +456,4 @@ spin_navigation_adapter:
     recovery.retreat_timeout: 8.0
     recovery.cooldown: 8.0
     recovery.max_attempts: 3
-    recovery.radius: 0.47
     recovery.progress_distance: 0.20

@@ -1,5 +1,5 @@
 {
-  "source_dir": "/home/mage/navigation/nav_rm_final/maps_output/20261110_152945/pgm_synced",
+  "source_dir": "/home/mage/navigation/nav_rm_dualRadar/maps_output/20261110_152945/pgm_synced",
   "source_pcd_sha256": "cda6ee7391cd538d89c2654ee457ea25c3181d1bc078797b5a54c55edf2ccd95",
   "output_pcd_sha256": "fc764f230531c8cc88a325b7eeb7c674b5d51dcd3aa9707b71f241662fca000a",
   "plane": {

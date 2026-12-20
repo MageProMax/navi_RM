@@ -1,4 +1,5 @@
-# Load a route without starting motion. mode: formal, test, manual, explore, explore_goal.
+# Load a route without starting motion. mode: formal, test, manual, through, explore, explore_goal.
+# through plans through the map-frame points in order and uses the last one as the terminal goal.
 # explore_goal requires one map-frame destination; Nav2 receives safe intermediate goals.
 string mode
 string frame_id

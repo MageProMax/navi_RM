@@ -17,7 +17,7 @@ def main():
     # sim_nav2_params_3d.yaml is not part of this chain and may be outdated.
     sim_launch=(ROOT/'src/rm_bringup/sim_bringup/launch/sim_nav_3d_total.launch.py').read_text()
     assert 'real_nav2_params_3d.yaml' in sim_launch
-    for key in ['param_file','lio_config','rviz_config_file','ui_start_empty','use_nav_plan']:
+    for key in ['param_file','lio_config','rviz_config_file','ui_start_empty','use_nav_plan','obstacle_cloud_topic']:
         assert "'"+key+"': LaunchConfiguration('"+key+"')" in sim_launch,key
     launch_paths=[directory/'launch/real_nav_3d.launch.py',ROOT/'src/rm_bnrobot_nav/launch/nav_load_3d.launch.py']
     for path in launch_paths:
@@ -27,13 +27,16 @@ def main():
     real_lio=yaml.safe_load((ROOT/'src/rm_lio/FASTLIO2_ROS2/fastlio2/config/lio.yaml').read_text())
     sim_lio=yaml.safe_load((ROOT/'src/rm_bnrobot_nav/config/lio_sim.yaml').read_text())
     differences={k:[real_lio.get(k),sim_lio.get(k)] for k in set(real_lio)|set(sim_lio) if real_lio.get(k)!=sim_lio.get(k)}
-    assert set(differences)=={'imu_init_max_acc_std'},differences
+    assert differences == {
+        'host_wall_timestamps': [True, False],
+        'imu_init_max_acc_std': [0.05, 0.15],
+    }, differences
     assert real['bt_navigator']['ros__parameters']['robot_base_frame']=='nav_base_link'
     assert real['bt_navigator']['ros__parameters']['odom_topic']=='/navigation/odom'
     assert real['/localizer/localizer_node']['ros__parameters']['odom_topic']=='/fastlio2/lio_odom'
     for name in ['local_costmap','global_costmap']:
         c=real[name][name]['ros__parameters']
-        assert c['footprint']=="[[-0.3365,-0.283],[0.3365,-0.283],[0.3365,0.283],[-0.3365,0.283]]"
+        assert c['footprint']=="[[-0.31025,-0.31025],[0.31025,-0.31025],[0.31025,0.31025],[-0.31025,0.31025]]"
         assert c['robot_base_frame']=='nav_base_link' and 'footprint_update' in c['plugins']
         assert c['obstacle_layer']['observation_sources']=='scan clearing_cloud'
     sensor=(ROOT/'src/rm_bnrobot_sim/urdf/bngu_sentinel/sensor/mid360.urdf.xacro').read_text()

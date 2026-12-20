@@ -9,6 +9,8 @@ def generate_launch_description():
     bringup = get_package_share_directory('real_bringup')
     nav = get_package_share_directory('rm_bnrobot_nav')
     defaults = {
+        'dual_lidar': 'false',
+        'fast_avoidance': 'false',
         'navigation_mode': 'prior',
         'pgo_params_file': os.path.join(bringup, 'config', 'exploration_pgo.yaml'),
         'localizer_backend': 'gicp',

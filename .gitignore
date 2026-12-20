@@ -19,4 +19,11 @@ rosbag2_*/
 *.db3
 *.mcap
 *.bag
-/maps_output/
+# Keep the two paired navigation inputs visible without tracking new mapping runs.
+!/maps_output/
+/maps_output/*
+!/maps_output/20261121_215624/
+/maps_output/20261121_215624/*
+!/maps_output/20261121_215624/obstacle_band/
+/maps_output/20261121_215624/obstacle_band/simulation/
+!/setup_usb_can_permissions.sh

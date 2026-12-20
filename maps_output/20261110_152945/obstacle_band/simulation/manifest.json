@@ -1,10 +1,10 @@
 {
-  "signature": "3b7dfb7ae48f94b5ead2477c875d4f1343eadb2aa51763fd001b565f29cce09a",
-  "source_map": "/home/mage/navigation/nav_rm_final/maps_output/20261110_152945/obstacle_band",
+  "signature": "1d6f0244228e87afc0e3e53e30242c007c81ecad2638d5fa83c290affa40d708",
+  "source_map": "/home/mage/navigation/nav_rm_dualRadar/maps_output/20261110_152945/obstacle_band",
   "source_hashes": {
     "map.yaml": "1d65b97214177971b8fe6069a7960bb7597f2dd13db5beefaf3c33bd90fb302e",
     "map.pcd": "fc764f230531c8cc88a325b7eeb7c674b5d51dcd3aa9707b71f241662fca000a",
-    "height_filter_metadata.json": "5b82d108664a8572283399c2c3d9455e960d19f7d4cecfafd2693013365c9f55",
+    "height_filter_metadata.json": "72c8f97f3c6a4240539e11b4c00c721563cf332fc81ae3c1763a38f54faa0860",
     "start_pose.env": "e41d0ec5ad973b813f22c68dbdfe2cc7403b0551d0ff672a2ee51b46cb55be7c",
     "map_image": "b46f6f60b05dd7fdacc666145326418ff38bb2ca806fa8581df6d84f7f00620d",
     "builder": "f94f95f127c13352b23752090b5c4d87b2867a969310187acca689d128d71d50"
@@ -31,6 +31,6 @@
   "scope": "Recorded obstacle-band voxel surface plus horizontal floor; approximate sensor/physics geometry",
   "artifacts": {
     "obstacles.stl": "1187c1cfb72c71c504abc130a321624f9b6a11e385c504861407defa7cd144f2",
-    "replica.world": "df2467357fded4abde189a176260abb651be82c9e7924553d23b92ba8536b149"
+    "replica.world": "1665c4df93e4413c872d19747026ea1fdec7711e051d3482291d8c9002a8f190"
   }
 }

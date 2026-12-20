@@ -1,0 +1,2 @@
+# USB-CAN adapter used by usb_can_transport. Limit access to this VID/PID.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", ATTR{idProduct}=="55d3", GROUP="plugdev", MODE="0660", TAG+="uaccess"

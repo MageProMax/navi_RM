@@ -27,14 +27,14 @@ class SimCanBridge(Node):
             self.command = Twist()
             self.receipt = -float('inf')
             return
-        vx_mcu, vy_mcu, wz, _power = struct.unpack('<hhhh', bytes(msg.data))
-        if max(abs(vx_mcu), abs(vy_mcu), abs(wz)) > 500:
+        right, forward, wz, _power = struct.unpack('<hhhh', bytes(msg.data))
+        if max(abs(forward), abs(right), abs(wz)) > 500:
             self.command = Twist()
             self.receipt = -float('inf')
             return
         command = Twist()
         # Hardware convention: first field positive right, second positive forward.
-        command.linear.x, command.linear.y = vy_mcu/500., -vx_mcu/500.
+        command.linear.x, command.linear.y = forward/500., -right/500.
         command.angular.z = wz/500.
         self.command = command
         self.receipt = self.now()

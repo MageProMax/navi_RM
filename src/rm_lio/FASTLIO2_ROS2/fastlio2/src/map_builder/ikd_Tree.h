@@ -112,17 +112,10 @@ public:
     {
 
     public:
-        MANUAL_HEAP(int max_capacity = 100)
-
+        void reserve(int capacity)
         {
-            cap = max_capacity;
-            heap = new PointType_CMP[max_capacity];
-            heap_size = 0;
-        }
-
-        ~MANUAL_HEAP()
-        {
-            delete[] heap;
+            if (capacity > static_cast<int>(heap.size()))
+                heap.resize(capacity);
         }
         void pop()
         {
@@ -139,7 +132,7 @@ public:
         }
         void push(PointType_CMP point)
         {
-            if (heap_size >= cap)
+            if (heap_size >= static_cast<int>(heap.size()))
                 return;
             heap[heap_size] = point;
             FloatUp(heap_size);
@@ -157,7 +150,7 @@ public:
         }
 
     private:
-        PointType_CMP *heap;
+        std::vector<PointType_CMP> heap;
         void MoveDown(int heap_index)
         {
             int l = heap_index * 2 + 1;
@@ -197,7 +190,6 @@ public:
             return;
         }
         int heap_size = 0;
-        int cap = 0;
     };
 
     class MANUAL_Q

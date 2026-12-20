@@ -27,7 +27,7 @@
 
 
   <!-- 2. 雷达模型-->
-  <xacro:macro name="mid360" params="name:='mid360' parent:='base_link' topic:='/livox/lidar' *origin">
+  <xacro:macro name="mid360" params="name:='mid360' parent:='base_link' topic:='/livox/lidar' frame:='livox_frame' cloud_only:='false' *origin">
     <link name="${name}">
       <visual>
         <!-- 雷达自身坐标系到link的偏移-->
@@ -66,7 +66,7 @@
     <gazebo reference="${name}">
       <sensor type="ray" name="${name}">
         <!-- <pose>0 0 0 0 0 0</pose>  -->
-        <pose>0.0 0.0 0.0 0 0</pose><!-- 传感器自身在link中的姿态（无偏移） -->
+        <pose>0 0 0 0 0 0</pose><!-- 传感器自身在link中的姿态（无偏移） -->
         <always_on>true</always_on>
         <!-- Thousands of rendered rays can make gzclient consume several GB. -->
         <visualize>false</visualize>
@@ -75,7 +75,8 @@
         <!-- 6. Livox雷达插件（发布点云数据） -->
         <plugin name="${name}_plugin" filename="libros2_livox.so">  
           <simulate>true</simulate>
-          <frame_name>livox_frame</frame_name> 
+          <frame_name>${frame}</frame_name>
+          <cloud_only>${cloud_only}</cloud_only>
   
 
           <ray>

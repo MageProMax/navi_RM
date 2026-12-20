@@ -1,0 +1,11 @@
+# Configure continuous orbit around one map-frame center without starting motion.
+string frame_id
+# Kept for compatibility with previously saved patrol clients.
+bool loop
+float64 wait_seconds
+string[] point_names
+Goal[] points
+float64 orbit_radius 1.0
+---
+bool success
+string message

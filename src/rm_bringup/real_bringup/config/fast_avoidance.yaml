@@ -1,0 +1,22 @@
+# Overlay only. Keep footprint, collision costs and velocity limits.
+FollowPath:
+  vx_std: 0.28
+  vy_std: 0.28
+  temperature: 0.20
+  GoalCritic:
+    cost_weight: 8.0
+  PathAlignCritic:
+    cost_weight: 6.0
+  PathFollowCritic:
+    cost_weight: 18.0
+    offset_from_furthest: 9
+# Start steering away sooner, especially when new returns invalidate the path.
+local_inflation:
+  cost_scaling_factor: 8.0
+  inflation_radius: 0.65
+# Refresh the global grid before the next 3 Hz replan.
+global_update_hz: 5.0
+# Prefer a wider line before reaching the obstacle.
+global_inflation:
+  cost_scaling_factor: 8.0
+  inflation_radius: 0.70
