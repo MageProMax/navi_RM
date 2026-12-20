@@ -16,6 +16,7 @@ fi
 
 exec ros2 launch real_bringup real_nav_3d_total.launch.py \
   navigation_mode:=prior \
+  flat_ground_constraint:=true \
   start_lidar:=true use_rviz:=true use_ui:=true ui_start_empty:=true \
   use_nav_plan:=false patrol_mode:=formal \
   localizer_backend:=gicp localizer_accumulation_seconds:=0.5 \

@@ -36,6 +36,19 @@ ament_target_dependencies(init_status rm_interfaces interface rclcpp)
 
 
 if(BUILD_TESTING)
+  enable_testing()
+  add_test(NAME navigation_health
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_navigation_health.py)
+  set_tests_properties(navigation_health PROPERTIES TIMEOUT 30 ENVIRONMENT
+    "ROS_DOMAIN_ID=189;ROS_LOCALHOST_ONLY=1;ROS_LOG_DIR=/tmp/nav_client_health_test_logs")
+  add_test(NAME nav_client_path
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_nav_client_path.py)
+  set_tests_properties(nav_client_path PROPERTIES TIMEOUT 30
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ROS_DOMAIN_ID=193;ROS_LOCALHOST_ONLY=1")
+  add_test(NAME orbit_patrol
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_orbit_patrol.py)
+  set_tests_properties(orbit_patrol PROPERTIES TIMEOUT 30
+    ENVIRONMENT "ROS_DOMAIN_ID=194;ROS_LOCALHOST_ONLY=1;ROS_LOG_DIR=/tmp/nav_orbit_patrol_test;NAV_CLIENT_BINARY=$<TARGET_FILE:nav_pose>")
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights
   # comment the line when a copyright and license is added to all source files

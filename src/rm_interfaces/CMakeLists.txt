@@ -11,6 +11,7 @@ find_package(rosidl_default_generators REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/Simple.srv"
   "srv/ConfigurePatrol.srv"
+  "srv/ConfigureOrbit.srv"
   "msg/NavigationStatus.msg"
   "msg/Goal.msg"
   "msg/GamePara.msg"

@@ -37,6 +37,10 @@ source install/setup.bash
 
 以下命令选择一种运行。`use_ui:=true` 打开导航界面，可编辑目标、开始、暂停、取消任务或急停。
 
+需要连续通过多个点时，在客户端选择「途经点导航 · 连续通过」。按表格顺序添加途经点，
+最后一行是终点。全局路径经过每个途经点的坐标，控制器连续跟踪整条路径。
+途经点没有到点减速和停留流程，转弯和避障仍由控制器调速。暂停后继续时，从剩余途经点重新规划。
+
 **仿真：先验地图巡检**（默认使用 `custom_room` 场景及配对地图）：
 
 ```bash
@@ -51,20 +55,31 @@ ros2 launch sim_bringup sim_nav_3d_total.launch.py \
   navigation_mode:=explore gui:=true use_ui:=true
 ```
 
-**实机：先验地图导航**，将路径和初始位姿替换为当前场地配置：
+**实机：先验地图导航**
 
-本次 `20261110_152945/obstacle_band` 地图沿用旧版 `start_prior.sh` 的启动方式，
-加载该地图和建图起点位姿，并打开空目标列表的手动导航界面：
+用脚本的第一个参数 `1` 或 `2` 选择最近两套处理完成的地图，省略编号时用 `1`。脚本为所选地图加载配对的二维栅格、三维点云和起始位姿，并打开空目标列表的手动导航界面。
 
 ```bash
 conda activate ros2_env
-bash maps_output/20261110_152945/obstacle_band/start_prior.sh
+bash start_real_prior_nav.sh 1
+bash start_real_prior_nav.sh --list
 # 雷达驱动已单独运行时：
-bash maps_output/20261110_152945/obstacle_band/start_prior.sh start_lidar:=false
+bash start_real_prior_nav.sh 2 start_lidar:=false
 ```
 
-根目录的 `bash start_real_prior_nav.sh` 会转发到同一脚本。
-二维规划和 GICP 定位分别使用 `obstacle_band/map.yaml` 和 `map.pcd`。
+| 编号 | `maps_output/` 下的目录 |
+| --- | --- |
+| `1` | `20261121_215624/obstacle_band`（最新编辑版，默认） |
+| `2` | `20261110_152945/obstacle_band` |
+
+默认开启持续自旋，底盘自旋下发值为 10.0 rad/s。原地与移动时均可自旋，急停、观测和车体净空检查继续生效。
+脱困旋转和后退阶段有足够净空时，底盘继续以设定速度自旋。
+实机车身长宽均为 0.5805 m，自旋轮廓半径按车长的一半取 0.29025 m。净空允许时自旋优先，平移按扫掠轮廓限速。
+当前净空不足以自旋时，常规导航停止平移并继续按扫掠轮廓规划。
+Nav2 暂缺新速度时平移归零，底盘在获得自旋许可时原地自旋。
+需要关闭时，运行 `bash start_real_prior_nav.sh spin_enabled:=false`。
+地图 `1` 的二维规划使用根据 `map2.pgm` 更新的 `map.pgm`。GICP 定位使用按拟合地面裁剪的 `map.pcd`，
+其中已同步删除二维图擦除区域的点。
 定位器读取同目录的 `height_filter_metadata.json`，按预计地图位姿与拟合地面
 裁剪实时注册扫描，保持相对地面 0.10～1.50 m 的同一高度范围。
 本地图的 RViz 配置显示 `/localizer/registration_cloud` 裁剪结果；FAST-LIO
@@ -159,7 +174,7 @@ python tools/build_prior_map.py \
 | `/navigation/exploration_target`、`/navigation/exploration_goal` | `rm_interfaces/msg/Goal` | 分别为未知目的地与探索器选出的可达中间点 |
 | `/nav_cmd_vel`、`/cmd_vel` | `geometry_msgs/msg/Twist` | 分别为 Nav2 输出与适配后的车体速度，使用 `linear.x/y`、`angular.z` |
 | `/emergency_stop` | `std_msgs/msg/Bool` | `true` 停止平移和自旋；解除后需重新开始任务 |
-| `/spin_active`、`/spin_motion_permitted` | `std_msgs/msg/Bool` | 分别为受击自旋执行状态与自旋许可 |
+| `/spin_active`、`/spin_motion_permitted` | `std_msgs/msg/Bool` | 分别为自动自旋执行状态与自旋许可 |
 | `/pgo/map_ready` | `std_msgs/msg/Bool` | 探索地图就绪状态；使用 Reliable + Transient Local QoS |
 | `/navigation/client/status` | `rm_interfaces/msg/NavigationStatus` | 模式、任务状态、当前目标、剩余距离等 |
 | `/can_twist/command_frame` | `std_msgs/msg/UInt8MultiArray` | 已编码的 8 字节 CAN 指令载荷，供监视及仿真解码 |
@@ -195,7 +210,7 @@ float64 goal_z
 | 4–5 | `round(angular.z × 500)` | 绕 z 轴角速度 |
 | 6–7 | `100`（`0x0064`） | 当前固定发送的控制字段 |
 
-例如 `linear.x=0.2`、`linear.y=-0.1`、`angular.z=0.4` 编码为 `32 00 64 00 C8 00 64 00`。完整入口默认限幅为线速度各轴 ±1 m/s、角速度 ±1 rad/s，以 100 Hz 发送；速度指令超过 0.25 s 未更新或急停时，前三个字段清零。仿真解码相同载荷并发布 `/cmd_vel_sim`。
+例如 `linear.x=0.2`、`linear.y=-0.1`、`angular.z=0.4` 编码为 `32 00 64 00 C8 00 64 00`。实机三维导航入口默认将线速度各轴限制在 ±2 m/s，仿真入口默认限幅为 ±1 m/s。导航输入角速度限幅为 ±1 rad/s，持续自旋下发值按 CAN 字段范围单独校验。速度指令超过 0.25 s 未更新或急停时，前三个字段清零。仿真解码相同载荷并发布 `/cmd_vel_sim`。
 
 上行帧 **`0x153`**（比赛与场地状态）：
 

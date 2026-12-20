@@ -1,0 +1,44 @@
+# colcon 会在根目录和子工作空间生成这些目录
+build/
+install/
+log/
+
+# CMake 和编译工具
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+
+# Python 环境和测试缓存
+.venv/
+__pycache__/
+*.py[co]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ROS 和 Livox 本地录制数据，保留 maps_output/ 下的地图和关键帧
+.ros/
+*.log
+rosbag2_*/
+*.bag
+*.bag.active
+*.db3
+*.db3-*
+*.mcap
+*.lvx
+*.lvx2
+
+# 本地配置和编辑器临时文件，地图的 start_pose.env 需要提交
+.env
+.env.local
+.vscode/
+.idea/
+.cache/
+*.swp
+*.swo
+*~
+.DS_Store

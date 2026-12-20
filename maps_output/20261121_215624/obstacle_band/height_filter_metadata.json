@@ -1,0 +1,49 @@
+{
+  "source_dir": "maps_output/20261121_215624/pgo",
+  "source_pcd_sha256": "2131184f676ca73287989fce32e5435ba2fd2aad05b84396450fb33c5315b62b",
+  "output_pcd_sha256": "b56857f9a88020315901731dffaa49d880fde57a4d2ff27b4800e745870d4f97",
+  "plane": {
+    "a": 0.011128622167353651,
+    "b": -0.004477223875521818,
+    "c_m": 0.018661792039586827
+  },
+  "height_definition": "vertical height z - (a*x + b*y + c_m), in metres",
+  "minimum_height_m": 0.1,
+  "maximum_height_m": 1.5,
+  "input_points": 2315212,
+  "retained_points": 422518,
+  "removed_ground_and_below_points": 303243,
+  "removed_high_points": 1589123,
+  "removed_nonfinite_points": 0,
+  "ground_fit": {
+    "xy_cell_size_m": 0.2,
+    "inlier_tolerance_m": 0.04,
+    "seed_points": 3911,
+    "inliers": 1900
+  },
+  "occupancy_grid": {
+    "image_sha256": "38392ba84262c8102efe690682fa8b79189e58ff95d187848264144fedf3dee7",
+    "resolution_m": 0.0500000007,
+    "occupied_cells": 10943,
+    "occupied_cells_verified_against_pcd": true
+  },
+  "pgm_sync": {
+    "edited_image": "map2.pgm",
+    "baseline_image": "map_before_edit.pgm",
+    "baseline_pcd_sha256": "d116b504a8f10c882c5c0e74983e43c5a59152c9f22292e4b78d40b6038fc978",
+    "baseline_points": 422846,
+    "baseline_occupancy_grid": {
+      "image_sha256": "fef5fa201761de88b6937964d0d68fd943543abbd51b7c729819af8ac28e916f",
+      "resolution_m": 0.05,
+      "sensor_max_range_m": 10.0,
+      "free_ray_minimum_height_m": -0.15,
+      "obstacle_points_in_sensor_range": 402416,
+      "occupied_cells": 11015,
+      "occupied_cells_verified_against_pcd": true
+    },
+    "changed_pixels": 6415,
+    "cleared_occupied_cells": 72,
+    "removed_points": 328,
+    "mask_policy": "brighter edited cells below the map occupancy threshold"
+  }
+}

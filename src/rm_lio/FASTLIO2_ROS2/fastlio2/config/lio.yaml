@@ -4,6 +4,8 @@ body_frame: base_link
 body_cloud_frame: base_link
 world_frame: odom
 print_time_cost: false
+# Mid-360 uses host receive timestamps when external time synchronization is disabled.
+host_wall_timestamps: true
 
 # IMU pose in base_link: p_base = r_bi * p_imu + t_bi.
 # LiDAR FOV origin in base_link: [0, 0.22157, 0.33018] m (left side).
@@ -18,7 +20,8 @@ t_bi: [0.011000000, 0.206840878, 0.282513959]
 lidar_filter_num: 1
 lidar_min_range: 0.3
 lidar_max_range: 25.0
-scan_resolution: 0.05
+# Downsample only the scan-to-map correspondences. Obstacle clouds use the full scan.
+scan_resolution: 0.10
 map_resolution: 0.1
 
 cube_len: 100

@@ -4,7 +4,7 @@ import launch
 from ament_index_python.packages import get_package_share_directory
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -42,6 +42,7 @@ def generate_launch_description():
             'use_nav_plan': LaunchConfiguration('use_nav_plan'),
             'model': LaunchConfiguration('model'),
             'lio_config': LaunchConfiguration('lio_config'),
+            'flat_ground_constraint': LaunchConfiguration('flat_ground_constraint'),
             'param_file': LaunchConfiguration('param_file'),
             'rviz_config_file': LaunchConfiguration('rviz_config_file'),
             'navigation_mode': LaunchConfiguration('navigation_mode'),
@@ -57,19 +58,26 @@ def generate_launch_description():
             'initial_pose_x': LaunchConfiguration('initial_pose_x'),
             'initial_pose_y': LaunchConfiguration('initial_pose_y'),
             'initial_pose_yaw': LaunchConfiguration('initial_pose_yaw'),
+            'continuous_spin_enabled': IfElseSubstitution(
+                LaunchConfiguration('spin_enabled'), LaunchConfiguration('spin_continuous'), 'false'),
         }.items(),
     )
 
     can_twist = launch.actions.IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(bringup_path, 'launch', 'motion_arbiter.launch.py')),
         launch_arguments={'backend': 'real', 'use_sim_time': 'false',
+                          'linear_limit': LaunchConfiguration('can_linear_limit'),
+                          'spin_enabled': LaunchConfiguration('spin_enabled'),
+                          'spin_continuous': LaunchConfiguration('spin_continuous'),
                           'spin_speed': LaunchConfiguration('spin_speed'),
-                          'spin_duration': LaunchConfiguration('spin_duration')}.items())
+                          'spin_duration': LaunchConfiguration('spin_duration'),
+                          'spin_while_moving': LaunchConfiguration('spin_while_moving')}.items())
     return launch.LaunchDescription([
         launch.actions.DeclareLaunchArgument('start_lidar', default_value='true'),
         launch.actions.DeclareLaunchArgument('use_nav_plan', default_value='true'),
         launch.actions.DeclareLaunchArgument('model', default_value=os.path.join(sim_path, 'urdf', 'bngu_sentinel', 'bnbot_real.xacro')),
         launch.actions.DeclareLaunchArgument('lio_config', default_value=os.path.join(get_package_share_directory('fastlio2'), 'config', 'lio.yaml')),
+        launch.actions.DeclareLaunchArgument('flat_ground_constraint', default_value='false'),
         launch.actions.DeclareLaunchArgument('param_file', default_value=os.path.join(bringup_path, 'config', 'real_nav2_params_3d.yaml')),
         launch.actions.DeclareLaunchArgument('rviz_config_file', default_value=os.path.join(bringup_path, 'rviz', 'nav_final.rviz')),
         launch.actions.DeclareLaunchArgument('navigation_mode', default_value='prior', choices=['prior', 'explore']),
@@ -82,8 +90,14 @@ def generate_launch_description():
         launch.actions.DeclareLaunchArgument('ui_start_empty', default_value='false'),
         launch.actions.DeclareLaunchArgument('patrol_mode', default_value='formal', choices=['formal', 'test']),
         launch.actions.DeclareLaunchArgument('patrol_file', default_value=PathJoinSubstitution([get_package_share_directory('nav_plan'), 'config', 'patrol', PythonExpression(["'custom_room_test.yaml' if '", LaunchConfiguration('patrol_mode'), "' == 'test' else 'custom_room.yaml'"])])),
-        launch.actions.DeclareLaunchArgument('spin_speed', default_value='1.0'),
+        launch.actions.DeclareLaunchArgument('spin_enabled', default_value='true'),
+        launch.actions.DeclareLaunchArgument('spin_continuous', default_value='true',
+                                             description='Request automatic yaw while idle or translating, when permitted'),
+        launch.actions.DeclareLaunchArgument('spin_speed', default_value=IfElseSubstitution(
+            LaunchConfiguration('spin_continuous'), '10.0', '1.0')),
         launch.actions.DeclareLaunchArgument('spin_duration', default_value='10.0'),
+        launch.actions.DeclareLaunchArgument('spin_while_moving', default_value='false'),
+        launch.actions.DeclareLaunchArgument('can_linear_limit', default_value='2.0'),
         launch.actions.DeclareLaunchArgument('initial_pose_x', default_value='-1.96'),
         launch.actions.DeclareLaunchArgument('initial_pose_y', default_value='-1.85'),
         launch.actions.DeclareLaunchArgument('initial_pose_yaw', default_value='0.0'),

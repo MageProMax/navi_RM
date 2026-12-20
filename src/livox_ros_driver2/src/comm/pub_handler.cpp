@@ -193,7 +193,7 @@ void PubHandler::CheckTimer(uint32_t id) {
       frame_.lidar_num = 0;
     }
   } else { // Disable time synchronization
-    auto now_time = std::chrono::high_resolution_clock::now();
+    auto now_time = std::chrono::steady_clock::now();
     //First Set
     static bool first = true;
     if (first) {

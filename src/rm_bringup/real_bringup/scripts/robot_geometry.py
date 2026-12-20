@@ -6,19 +6,26 @@ import numpy as np
 
 @dataclass(frozen=True)
 class RobotGeometry:
-    length: float = .633
-    width: float = .526
+    length: float = .5805
+    width: float = .5805
     height: float = .42
     padding: float = .02
-    spin_radius: float = .47
+    rectangular_spin: bool = False
 
     def __post_init__(self):
         if not all(math.isfinite(v) for v in self.__dict__.values()):
             raise ValueError('Robot dimensions must be finite')
         if min(self.length, self.width, self.height) <= 0 or self.padding < 0:
             raise ValueError('Robot dimensions must be positive and padding nonnegative')
-        if self.spin_radius < math.hypot(self.length/2+self.padding, self.width/2+self.padding):
-            raise ValueError('Spin radius must cover the padded body corners')
+
+    @property
+    def spin_radius(self):
+        """Swept radius of the real chassis or the simulated rectangular body."""
+        return self.padded_corner_radius if self.rectangular_spin else self.length / 2
+
+    @property
+    def padded_corner_radius(self):
+        return math.hypot(self.length / 2 + self.padding, self.width / 2 + self.padding)
 
     def outside_body(self, points):
         """Remove only the physical body volume, never its padded safety envelope."""
@@ -41,9 +48,10 @@ class RobotGeometry:
         return points @ np.array([[c, s], [-s, c]])
 
     def spin_clear(self, points, scan_age):
+        radius = self.spin_radius
         return (-.05 <= scan_age < .5 and bool(points) and
                 all(math.isfinite(x) and math.isfinite(y) and
-                    math.hypot(x, y) >= self.spin_radius for x, y in points))
+                    math.hypot(x, y) >= radius for x, y in points))
 
     def guarded_velocity(self, vx, vy, points):
         """Braking limit for a translating rectangle, including its corners."""

@@ -66,6 +66,28 @@ ros2 launch fastlio2 lio_launch.py
 ros2 bag play your_bag_file
 ```
 
+### 实时性与定位健康
+
+FAST-LIO 的雷达队列默认最多保留 3 帧，处理最新且已有 IMU 覆盖的扫描。
+跳过雷达帧时保留整个间隔的 IMU 样本用于积分。扫描进入处理前最多允许延迟
+0.25 s，输出最多允许延迟 0.30 s；时间戳始终沿用传感器时间。
+队列过期不会通过修改时间戳或放宽避障超时来掩盖。
+
+`/fastlio2/tracking_status` 增加 `queue_depth`、`dropped_scans`、`processing_ms`、
+`output_age` 和 `healthy` 字段。`/fastlio2/tracking_ready` 以 20 Hz 发布当前跟踪健康。
+IMU 中断、时钟回退或不可信位姿会使健康状态失效，并重新等待至少 5 秒静止初始化；
+恢复时保留上次可信的 odom 原点和车体朝向，不把机器人坐标重置到起点。
+
+`/localizer/localization_ready` 同时要求新鲜扫描和最近 2 秒内成功配准。
+`/localizer/relocalize_check` 的 `code=0` 也按此规则返回，`code=1` 仍用于服务就绪检查。
+完整导航入口将里程计健康与先验模式的配准健康接入任务和运动准入。
+异常时显示“等待定位”、清除缓存速度并禁止自动脱困；健康恢复后仍需要新的速度命令。
+探索模式只要求 LIO 健康，全局定位由 PGO 的地图就绪检查负责。
+
+可通过 ROS 参数调整 `max_pending_scans`、`max_scan_queue_age`、`max_output_age`、
+`max_sync_gap`、`max_tracking_speed` 及定位器的 `registration_timeout`。
+这些上限应与导航消费者的时效预算一起验证。
+
 ### 2.里程计加回环
 #### 启动回环节点
 ```shell

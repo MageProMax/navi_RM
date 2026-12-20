@@ -44,6 +44,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}   ${OpenMP_C_FLAGS}")
 set(SRC_LIST src/map_builder/commons.cpp
              src/map_builder/ieskf.cpp
              src/map_builder/imu_processor.cpp
+             src/map_builder/flat_ground.cpp
              src/map_builder/ikd_Tree.cpp
              src/map_builder/lidar_processor.cpp
              src/map_builder/map_builder.cpp
@@ -67,11 +68,16 @@ install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   enable_testing()
+  add_executable(sensor_buffer_test test/sensor_buffer_test.cpp src/map_builder/imu_processor.cpp src/map_builder/ieskf.cpp)
+  target_include_directories(sensor_buffer_test PRIVATE src ${PCL_INCLUDE_DIRS})
+  target_link_libraries(sensor_buffer_test ${PCL_LIBRARIES})
+  add_test(NAME sensor_buffer_test COMMAND sensor_buffer_test)
   add_executable(imu_initialization_test test/imu_initialization_test.cpp src/map_builder/imu_processor.cpp src/map_builder/ieskf.cpp)
   target_include_directories(imu_initialization_test PRIVATE src ${PCL_INCLUDE_DIRS})
   target_link_libraries(imu_initialization_test ${PCL_LIBRARIES})
   add_test(NAME imu_initialization_test COMMAND imu_initialization_test)
-  add_executable(lio_regression_test test/lio_regression_test.cpp src/map_builder/ieskf.cpp)
+  add_executable(lio_regression_test test/lio_regression_test.cpp
+    src/map_builder/ieskf.cpp src/map_builder/flat_ground.cpp)
   target_include_directories(lio_regression_test PRIVATE src ${PCL_INCLUDE_DIRS})
   target_link_libraries(lio_regression_test ${PCL_LIBRARIES})
   add_test(NAME lio_regression_test COMMAND lio_regression_test)

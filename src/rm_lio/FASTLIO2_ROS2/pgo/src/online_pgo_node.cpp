@@ -166,7 +166,9 @@ private:
             last_observation_time_=input->pose.second;
         }
         // Coalesce snapshots; a dedicated worker rebuilds the grid, never blocks TF.
-        const double seconds=now().seconds();
+        // Accepted scan stamps are strictly increasing even when the host
+        // clock steps backward and FAST-LIO briefly withholds its output.
+        const double seconds=input->pose.second;
         if(dirty_ && (seconds-last_map_request_>=map_period_||revision_.load()!=last_requested_revision_)) {
             Snapshot snapshot{mappingObservations(),revision_.load(),pgo_->offsetR(),pgo_->offsetT()};
             {std::lock_guard<std::mutex> lock(map_mutex_);next_map_=std::move(snapshot);}
@@ -195,7 +197,15 @@ private:
         {std::lock_guard<std::mutex> lock(input_mutex_);if(!have_stamp_)return;stamp=latest_stamp_;}
         const double clock=now().seconds();
         if(clock+.5<last_broadcast_clock_) {
-            failMapping();RCLCPP_ERROR_THROTTLE(get_logger(),*get_clock(),5000,"Clock reset; restart online mapping");return;
+            if (get_clock()->ros_time_is_active()) {
+                failMapping();
+                RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                                     "Simulation clock reset; restart online mapping");
+                return;
+            }
+            // FAST-LIO preserves estimator time across host clock changes.
+            // Keep the committed map and let the freshness check gate TF.
+            RCLCPP_WARN(get_logger(), "Host clock moved backward; keeping the committed map");
         }
         last_broadcast_clock_=clock;
         const double age=clock-rclcpp::Time(stamp).seconds();

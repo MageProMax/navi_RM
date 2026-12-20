@@ -5,8 +5,8 @@
   <xacro:property name="M_PI" value="3.1415926" />  <!-- 通用常量 -->
   
   <!-- 底座参数 -->
-  <xacro:property name="base_length" value="0.633" />  <!-- 长(x) -->
-  <xacro:property name="base_width" value="0.526" />   <!-- 宽(y) -->
+  <xacro:property name="base_length" value="0.5805" />  <!-- 长(x) -->
+  <xacro:property name="base_width" value="0.5805" />   <!-- 宽(y) -->
   <xacro:property name="base_height" value="0.42" />   <!-- 高(z) -->
   <xacro:property name="base_mass" value="5.0" />      <!-- 质量(kg) -->
   <xacro:property name="base_center_z" value="${base_height/2}" />  <!-- 底座中心z坐标（自动计算，避免硬编码） -->

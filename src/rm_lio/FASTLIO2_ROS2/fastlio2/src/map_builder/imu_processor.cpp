@@ -160,7 +160,8 @@ void IMUProcessor::undistort(SyncPackage &package)
     const double propagate_time_end = package.cloud_end_time;
 
     m_poses_cache.clear();
-    m_poses_cache.emplace_back(0.0, m_last_acc, m_last_gyro, m_kf->x().v, m_kf->x().t_wi, m_kf->x().r_wi);
+    m_poses_cache.emplace_back(m_last_propagate_end_time - cloud_time_begin,
+        m_last_acc, m_last_gyro, m_kf->x().v, m_kf->x().t_wi, m_kf->x().r_wi);
 
     V3D acc_val, gyro_val;
     double dt = 0.0;
@@ -224,7 +225,7 @@ void IMUProcessor::undistort(SyncPackage &package)
             it_pcl->y = p_compensate(1);
             it_pcl->z = p_compensate(2);
             if (it_pcl == package.cloud->points.begin())
-                break;
+                return;
         }
     }
 }

@@ -13,6 +13,9 @@ struct ICPConfig
     double rough_correspondence_distance = 1.0;
     double refine_correspondence_distance = 0.5;
     double min_inlier_ratio = 0.5;
+    // -1 follows map metadata; a nonnegative value overrides only live scans.
+    double live_minimum_height = -1.;
+    double live_maximum_height = -1.;
     double refine_scan_resolution = 0.1;
     double refine_map_resolution = 0.1;
     double refine_score_thresh = 0.1;

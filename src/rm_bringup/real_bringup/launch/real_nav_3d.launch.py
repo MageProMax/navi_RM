@@ -22,6 +22,8 @@ def generate_launch_description():
         'patrol_mode': 'formal',
         'patrol_file': PathJoinSubstitution([get_package_share_directory('nav_plan'), 'config', 'patrol', PythonExpression(["'custom_room_test.yaml' if '", LaunchConfiguration('patrol_mode'), "' == 'test' else 'custom_room.yaml'"])]),
         'use_nav_plan': 'false', 'use_sim_time': 'false', 'use_fast_lio': 'true', 'use_rviz': 'true',
+        'flat_ground_constraint': 'false',
+        'continuous_spin_enabled': 'false',
         'map': os.path.join(nav, 'maps', 'room.yaml'),
         'pcd_map': os.path.join(nav, 'maps', 'pcd', 'simmap_normal.pcd'),
         'param_file': os.path.join(bringup, 'config', 'real_nav2_params_3d.yaml'),

@@ -72,6 +72,28 @@ int main() {
     require(processor.initialize(biased),"stable biased sample rejected unexpectedly");
     const double observed=std::acos(std::clamp((filter->x().r_wi*up_in_imu).dot(V3D::UnitZ()),-1.,1.));
     require(std::abs(observed-std::atan(tilt))<1e-8,"bias/tilt diagnostic does not match geometry");
+
+    auto gap_filter = std::make_shared<IESKF>();
+    IMUProcessor gap_processor(cfg, gap_filter);
+    auto stationary = samples(up_in_imu, V3D::Zero(), 0., 5.1);
+    require(gap_processor.initialize(stationary), "Deskew test IMU did not initialize");
+    auto scan_after_gap = samples(up_in_imu, V3D(0., .3, 0.), 5.105, 5.4);
+    scan_after_gap.cloud_start_time = 5.3;
+    scan_after_gap.cloud = std::make_shared<CloudType>();
+    PointType same_return{};
+    same_return.x = 4.f;
+    same_return.y = .3f;
+    same_return.z = .4f;
+    same_return.curvature = 2.f;
+    scan_after_gap.cloud->push_back(same_return);
+    scan_after_gap.cloud->push_back(same_return);
+    same_return.curvature = 80.f;
+    scan_after_gap.cloud->push_back(same_return);
+    gap_processor.undistort(scan_after_gap);
+    require((scan_after_gap.cloud->points[0].getVector3fMap() -
+             scan_after_gap.cloud->points[1].getVector3fMap()).norm() < 1e-6f,
+            "Identical early returns were deskewed differently after a skipped scan");
+
     std::cout<<"PASS native g/SI scaling, 45 degree installation, five-second window, gyro bias, vibration gates; "
              <<"stable 0.026 g transverse bias gives "<<observed*180./std::acos(-1.)<<" degrees (simulation only)\n";
 }

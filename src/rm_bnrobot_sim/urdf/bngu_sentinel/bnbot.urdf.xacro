@@ -14,7 +14,7 @@
     <xacro:include filename="$(find rm_bnrobot_sim)/urdf/bngu_sentinel/actuator/wheel_s.urdf.xacro" />
 
     
-    <xacro:base_xacro length="0.633" width="0.526" height="0.21" />
+    <xacro:base_xacro length="0.5805" width="0.5805" height="0.21" />
     
     <!-- 传感器 -->
     <xacro:laser_xacro xyz="0 0 0.257" />

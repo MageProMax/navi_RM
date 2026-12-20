@@ -1,4 +1,6 @@
 #include <queue>
+#include <atomic>
+#include <std_msgs/msg/bool.hpp>
 #include <chrono>
 #include <sstream>
 #include <std_msgs/msg/string.hpp>
@@ -22,6 +24,7 @@
 #include "localizers/commons.h"
 #include "localizers/icp_localizer.h"
 #include "localizers/tracking_guard.h"
+#include "localizers/localization_health.h"
 #include "localizers/scan_history.h"
 #include "interface/srv/relocalize.hpp"
 #include "interface/srv/is_valid.hpp"
@@ -35,17 +38,21 @@ struct NodeConfig
     std::string odom_topic = "/fastlio2/lio_odom";
     std::string map_frame = "map";
     std::string local_frame = "odom";
-    double update_hz = 5.0;
+    double update_hz = 2.0;
+    double map_cloud_publish_hz = 0.5;
     double accumulation_seconds = 0.5;
     int accumulation_max_frames = 10;
     double accumulation_voxel = 0.08;
     int accumulation_max_points_per_frame = 30000;
     double sync_tolerance = 0.02;
     double max_scan_age = 0.5;
+    double registration_timeout = 2.0;
+    int registration_ready_matches = 1;
     double max_tracking_translation = 0.30;
     double max_tracking_rotation = 0.1745329252; // 10 degrees, full 3D rotation
     bool planar_tf = true;
     bool auto_relocalize = false;
+    bool stationary_reacquisition = false;
     std::string map_path;
     std::vector<double> initial_pose = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 };
@@ -84,6 +91,7 @@ public:
 
         m_sync = std::make_shared<message_filters::Synchronizer<message_filters::sync_policies::ApproximateTime<sensor_msgs::msg::PointCloud2, nav_msgs::msg::Odometry>>>(message_filters::sync_policies::ApproximateTime<sensor_msgs::msg::PointCloud2, nav_msgs::msg::Odometry>(10), m_cloud_sub, m_odom_sub);
         m_sync->setAgePenalty(0.1);
+        m_sync->setMaxIntervalDuration(rclcpp::Duration::from_seconds(m_config.sync_tolerance));
         m_sync->registerCallback(std::bind(&LocalizerNode::syncCB, this, std::placeholders::_1, std::placeholders::_2));
         m_localizer = std::make_shared<ICPLocalizer>(m_localizer_config);
 
@@ -100,11 +108,12 @@ public:
 
         m_reloc_check_srv = this->create_service<interface::srv::IsValid>("relocalize_check", std::bind(&LocalizerNode::relocCheckCB, this, std::placeholders::_1, std::placeholders::_2));
 
+        m_ready_pub = create_publisher<std_msgs::msg::Bool>("localization_ready",1);
         m_metrics_pub = this->create_publisher<std_msgs::msg::String>("registration_status", 10);
         RCLCPP_INFO(get_logger(), "Registration backend=%s, accumulation=%.2fs/%d frames",
                     m_localizer_config.registration_method.c_str(), m_config.accumulation_seconds,
                     m_config.accumulation_max_frames);
-        m_map_cloud_pub = this->create_publisher<sensor_msgs::msg::PointCloud2>("map_cloud", 10);
+        m_map_cloud_pub = this->create_publisher<sensor_msgs::msg::PointCloud2>("map_cloud", 1);
         m_registration_cloud_pub = this->create_publisher<sensor_msgs::msg::PointCloud2>("registration_cloud", 1);
 
         // 创建一个互斥的回调组专属给 Timer 使用
@@ -112,21 +121,27 @@ public:
         
         // 创建 Timer 时，将其绑定到这个新的回调组
         m_timer = this->create_wall_timer(
-            10ms, 
+            50ms,
             std::bind(&LocalizerNode::timerCB, this), 
             m_timer_cb_group // 传入回调组
         );
         // ICP may take longer than the navigation TF tolerance. Publish the
         // last accepted offset independently using the newest sensor stamp.
         m_tf_cb_group = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-        m_tf_timer = this->create_wall_timer(10ms, [this]() {
+        m_tf_timer = this->create_wall_timer(50ms, [this]() {
             builtin_interfaces::msg::Time stamp;
+            bool have_scan;
             {
                 std::lock_guard<std::mutex> lock(m_state.message_mutex);
-                if (!m_state.message_received) return;
+                have_scan = m_state.message_received;
                 stamp = m_state.last_message_time;
             }
-            sendBroadCastTF(stamp);
+            const double now = get_clock()->now().seconds();
+            std_msgs::msg::Bool ready;
+            ready.data = have_scan && localizationHealthy(now,rclcpp::Time(stamp).seconds(),
+                m_registration_readiness.confirmedStamp(),m_config.max_scan_age,m_config.registration_timeout);
+            m_ready_pub->publish(ready);
+            if (have_scan) sendBroadCastTF(stamp);
         }, m_tf_cb_group);
     
     }
@@ -194,6 +209,12 @@ public:
         m_config.accumulation_max_points_per_frame = declare_parameter<int>("accumulation_max_points_per_frame", m_config.accumulation_max_points_per_frame);
         m_config.sync_tolerance = declare_parameter<double>("sync_tolerance", m_config.sync_tolerance);
         m_config.max_scan_age = declare_parameter<double>("max_scan_age", m_config.max_scan_age);
+        m_config.registration_timeout = declare_parameter<double>("registration_timeout", m_config.registration_timeout);
+        m_config.registration_ready_matches = declare_parameter<int>("registration_ready_matches", 1);
+        if (m_config.registration_ready_matches < 1)
+            throw std::invalid_argument("registration_ready_matches must be positive");
+        if (!std::isfinite(m_config.registration_timeout) || m_config.registration_timeout<=0.)
+            throw std::invalid_argument("registration_timeout must be finite and positive");
         if (!std::isfinite(m_config.accumulation_seconds) || m_config.accumulation_seconds < 0 ||
             m_config.accumulation_seconds > 2.0 || m_config.accumulation_max_frames < 1 ||
             m_config.accumulation_max_frames > 40 || !std::isfinite(m_config.accumulation_voxel) ||
@@ -201,13 +222,20 @@ public:
             !std::isfinite(m_config.sync_tolerance) || m_config.sync_tolerance <= 0 ||
             !std::isfinite(m_config.max_scan_age) || m_config.max_scan_age <= 0)
             throw std::invalid_argument("Invalid accumulation/synchronization settings");
+        m_localizer_config.live_minimum_height = this->declare_parameter<double>(
+            "live_minimum_height", m_localizer_config.live_minimum_height);
+        m_localizer_config.live_maximum_height = this->declare_parameter<double>(
+            "live_maximum_height", m_localizer_config.live_maximum_height);
         m_config.cloud_topic = this->declare_parameter<std::string>("cloud_topic", m_config.cloud_topic);
         m_config.odom_topic = this->declare_parameter<std::string>("odom_topic", m_config.odom_topic);
         m_config.map_frame = this->declare_parameter<std::string>("map_frame", m_config.map_frame);
         m_config.local_frame = this->declare_parameter<std::string>("local_frame", m_config.local_frame);
         m_config.update_hz = this->declare_parameter<double>("update_hz", m_config.update_hz);
+        m_config.map_cloud_publish_hz = this->declare_parameter<double>(
+            "map_cloud_publish_hz", m_config.map_cloud_publish_hz);
         m_config.planar_tf = this->declare_parameter<bool>("planar_tf", m_config.planar_tf);
         m_config.auto_relocalize = this->declare_parameter<bool>("auto_relocalize", false);
+        m_config.stationary_reacquisition = declare_parameter<bool>("stationary_reacquisition", false);
         m_config.map_path = this->declare_parameter<std::string>("map_path", "");
         m_config.initial_pose = this->declare_parameter<std::vector<double>>(
             "initial_pose", m_config.initial_pose);
@@ -259,6 +287,15 @@ public:
 
         if (!std::isfinite(m_config.update_hz) || m_config.update_hz <= 0.0)
             throw std::invalid_argument("update_hz must be greater than zero");
+        if (!std::isfinite(m_config.map_cloud_publish_hz) || m_config.map_cloud_publish_hz <= 0.)
+            throw std::invalid_argument("map_cloud_publish_hz must be greater than zero");
+    }
+    std::optional<double> hostClockOffset()
+    {
+        auto clock = get_clock();
+        if (clock->ros_time_is_active()) return std::nullopt;
+        const auto steady = std::chrono::steady_clock::now().time_since_epoch();
+        return clock->now().seconds() - std::chrono::duration<double>(steady).count();
     }
     void timerCB()
     {
@@ -280,6 +317,12 @@ public:
             body_frame = m_state.body_frame;
         }
         const auto now = this->get_clock()->now();
+        const auto scan_clock = history.scans.back().host_clock_offset;
+        if (!sameReceiptClock(scan_clock, hostClockOffset())) return;
+        if (!sameReceiptClock(scan_clock, m_processed_clock)) {
+            m_reacquisition.reset();
+            m_registration_readiness.reset();
+        }
         const double scan_age = (now - rclcpp::Time(current_time)).seconds();
         if (scan_age < -0.05 || scan_age > m_config.max_scan_age) return;
         if (now < m_state.last_send_tf_time)
@@ -292,6 +335,7 @@ public:
         }
         m_state.last_send_tf_time = now;
         m_processed_stamp = current_time;
+        m_processed_clock = scan_clock;
         m_have_processed_scan = true;
 
         M4F initial_guess = M4F::Identity();
@@ -310,6 +354,29 @@ public:
             initial_guess.block<3, 1>(0, 3) = (m_state.last_offset_r * current_local_t + m_state.last_offset_t).cast<float>();
         }
         const M4F prediction = initial_guess;
+        const double stamp = rclcpp::Time(current_time).seconds();
+        const double last_match = m_last_success_stamp.load();
+        const bool reacquiring = m_config.stationary_reacquisition && !relocalization_pending &&
+            last_match >= 0. && now.seconds() - last_match > m_config.registration_timeout &&
+            history.stationary();
+        const M4F &odom_body = history.scans.back().odom_body;
+        if (reacquiring) {
+            if (const auto guess = m_reacquisition.guess(stamp, odom_body)) {
+                initial_guess = *guess;
+            } else if (m_config.planar_tf) {
+                // Restart the search from the pose used by navigation. A
+                // previous 3D match can have a stale height or tilt.
+                const auto &rotation = m_state.last_offset_r;
+                const float yaw = std::atan2(rotation(1, 0), rotation(0, 0));
+                M4F planar_offset = M4F::Identity();
+                planar_offset.block<3,3>(0,0) =
+                    Eigen::AngleAxisf(yaw, Eigen::Vector3f::UnitZ()).toRotationMatrix();
+                planar_offset.block<2,1>(0,3) = m_state.last_offset_t.head<2>().cast<float>();
+                initial_guess = planar_offset * odom_body;
+            }
+        } else {
+            m_reacquisition.reset();
+        }
 
         const auto registration_start = std::chrono::steady_clock::now();
         auto current_cloud = history.latestBodyCloud();
@@ -325,28 +392,45 @@ public:
             }
             result = m_localizer->align(initial_guess);
         }
+        if (!sameReceiptClock(scan_clock, hostClockOffset())) {
+            m_reacquisition.reset();
+            RCLCPP_WARN(get_logger(), "Discarding registration computed across a host clock step");
+            return;
+        }
+        bool reacquired = false;
+        TrackingCorrection correction;
         if (result)
         {
-            const auto correction = checkTrackingCorrection(
+            correction = checkTrackingCorrection(
                 prediction, initial_guess, m_config.max_tracking_translation,
                 m_config.max_tracking_rotation, relocalization_pending);
             if (!correction.accepted)
             {
-                result = false;
-                RCLCPP_WARN_THROTTLE(
-                    this->get_logger(), *this->get_clock(), 2000,
-                    "Rejected ICP correction: translation=%.3f m rotation=%.2f deg; "
-                    "limits=%.3f m/%.2f deg. Keeping previous map->odom",
-                    correction.translation, correction.rotation * 180.0 / M_PI,
-                    m_config.max_tracking_translation,
-                    m_config.max_tracking_rotation * 180.0 / M_PI);
+                reacquired = reacquiring && m_reacquisition.confirm(
+                    stamp, prediction, odom_body, initial_guess, m_localizer->inlierRatio(),
+                    m_localizer->fitness(), m_localizer->registrationCloud()->size());
+                result = reacquired;
+                if (!result) {
+                    RCLCPP_WARN_THROTTLE(
+                        this->get_logger(), *this->get_clock(), 2000,
+                        "Rejected ICP correction: translation=%.3f m rotation=%.2f deg; "
+                        "limits=%.3f m/%.2f deg. Keeping previous map->odom",
+                        correction.translation, correction.rotation * 180.0 / M_PI,
+                        m_config.max_tracking_translation,
+                        m_config.max_tracking_rotation * 180.0 / M_PI);
+                }
             }
+        } else {
+            m_reacquisition.reset();
         }
+        const int confirmations = m_reacquisition.confirmations();
         if (result)
         {
+            m_reacquisition.reset();
             M3D map_body_r = initial_guess.block<3, 3>(0, 0).cast<double>();
             V3D map_body_t = initial_guess.block<3, 1>(0, 3).cast<double>();
             std::lock_guard<std::mutex> lock(m_state.service_mutex);
+            m_last_success_stamp.store(stamp);
             m_state.last_offset_r = map_body_r * current_local_r.transpose();
             m_state.last_offset_t = -map_body_r * current_local_r.transpose() * current_local_t + map_body_t;
             if (relocalization_pending)
@@ -355,6 +439,10 @@ public:
                 m_state.service_received = false;
                 RCLCPP_INFO(this->get_logger(),
                             "Initial 3D relocalization succeeded; publishing map -> odom");
+            }
+            if (reacquired) {
+                RCLCPP_INFO(get_logger(), "3D localization recovered while stationary: %.3f m correction, %d consistent matches",
+                    correction.translation, confirmations);
             }
         }
         else if (relocalization_pending)
@@ -373,10 +461,13 @@ public:
                 "3D tracking update rejected or ICP failed; retaining map->odom "
                 "and following LIO odometry. Persistent failures require relocalization");
         }
+        m_registration_readiness.observe(result, get_clock()->now().seconds(), stamp,
+            m_config.registration_timeout, m_config.registration_ready_matches);
         std_msgs::msg::String metrics;
         std::ostringstream json;
         json << "{\"backend\":\"" << m_localizer_config.registration_method
              << "\",\"accepted\":" << (result ? "true" : "false")
+             << ",\"reacquisition_confirmations\":" << confirmations
              << ",\"frames\":" << history.scans.size()
              << ",\"points\":" << current_cloud->size()
              << ",\"registration_points\":" << m_localizer->selectedInputPoints()
@@ -390,6 +481,7 @@ public:
     }
     void syncCB(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &cloud_msg, const nav_msgs::msg::Odometry::ConstSharedPtr &odom_msg)
     {
+        const auto receipt_clock = hostClockOffset();
         const double stamp = rclcpp::Time(cloud_msg->header.stamp).seconds();
         if (std::abs(stamp-rclcpp::Time(odom_msg->header.stamp).seconds()) > m_config.sync_tolerance ||
             cloud_msg->header.frame_id != odom_msg->child_frame_id ||
@@ -423,7 +515,7 @@ public:
         pose.block<3,3>(0,0)=rotation.toRotationMatrix().cast<float>();
         pose.block<3,1>(0,3)=translation.cast<float>();
         std::lock_guard<std::mutex> lock(m_state.message_mutex);
-        m_state.history.push({stamp,pose,cloud},m_config.accumulation_seconds,m_config.accumulation_max_frames);
+        m_state.history.push({stamp,pose,cloud,receipt_clock},m_config.accumulation_seconds,m_config.accumulation_max_frames);
         m_state.last_r = rotation.toRotationMatrix();
         m_state.last_t = translation;
         m_state.last_message_time = cloud_msg->header.stamp;
@@ -477,13 +569,21 @@ public:
         std::lock_guard<std::mutex> lock(m_state.service_mutex);
         if (request->code == 1)
             response->valid = true;
-        else
-            response->valid = m_state.localize_success;
+        else {
+            std::lock_guard<std::mutex> scan_lock(m_state.message_mutex);
+            response->valid = m_state.localize_success && m_state.message_received &&
+                localizationHealthy(get_clock()->now().seconds(),rclcpp::Time(m_state.last_message_time).seconds(),
+                    m_registration_readiness.confirmedStamp(),m_config.max_scan_age,m_config.registration_timeout);
+        }
         return;
     }
     void publishMapCloud(builtin_interfaces::msg::Time &time)
     {
         if (m_map_cloud_pub->get_subscription_count() < 1)
+            return;
+        const auto now=std::chrono::steady_clock::now();
+        if (m_last_map_cloud_publish!=std::chrono::steady_clock::time_point{} &&
+            std::chrono::duration<double>(now-m_last_map_cloud_publish).count()<1./m_config.map_cloud_publish_hz)
             return;
         CloudType::Ptr map_cloud;
         {
@@ -497,6 +597,7 @@ public:
         map_cloud_msg.header.frame_id = m_config.map_frame;
         map_cloud_msg.header.stamp = time;
         m_map_cloud_pub->publish(map_cloud_msg);
+        m_last_map_cloud_publish=now;
     }
 
     bool setRelocalizationTarget(
@@ -545,6 +646,9 @@ public:
             m_have_processed_scan = false;
             m_state.service_received = true;
             m_state.localize_success = false;
+            m_last_success_stamp.store(-1.);
+            m_registration_readiness.reset();
+            m_reacquisition.reset();
         }
         {
             std::lock_guard<std::mutex> lock(m_state.message_mutex);
@@ -552,10 +656,12 @@ public:
             m_state.message_received = false;
         }
         RCLCPP_INFO(this->get_logger(), "Loaded 3D map: %s", pcd_path.c_str());
+        m_last_map_cloud_publish={};
         return true;
     }
 
 private:
+    std::chrono::steady_clock::time_point m_last_map_cloud_publish{};
     rclcpp::CallbackGroup::SharedPtr m_timer_cb_group; // 新增这一行
     rclcpp::CallbackGroup::SharedPtr m_tf_cb_group;
     rclcpp::TimerBase::SharedPtr m_tf_timer;
@@ -564,8 +670,11 @@ private:
     NodeState m_state;
     std::mutex m_localizer_mutex;
     std::mutex m_operation_mutex;
+    StationaryReacquisition m_reacquisition;
+    RegistrationReadiness m_registration_readiness;
     bool m_have_processed_scan = false;
     builtin_interfaces::msg::Time m_processed_stamp;
+    std::optional<double> m_processed_clock;
 
     ICPConfig m_localizer_config;
     std::shared_ptr<ICPLocalizer> m_localizer;
@@ -579,6 +688,8 @@ private:
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr m_map_cloud_pub;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr m_registration_cloud_pub;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr m_metrics_pub;
+    rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr m_ready_pub;
+    std::atomic<double> m_last_success_stamp{-1.};
 };
 int main(int argc, char **argv)
 {

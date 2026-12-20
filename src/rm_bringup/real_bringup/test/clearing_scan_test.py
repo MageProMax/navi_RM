@@ -56,6 +56,24 @@ class ClearingGeometryTest(unittest.TestCase):
         distance = np.linalg.norm(ends[:, :2]-self.origin[:2], axis=1)
         self.assertTrue(np.all(distance <= 1.9 + 1e-12))
 
+    def test_bias_stops_at_last_floor_support_and_preserves_physical_ray(self):
+        for limit in (2., 7.):
+            point=np.array([8.,self.origin[1],.10])
+            end=clearing_endpoints(point[None,:],self.origin,np.zeros(3),.0087,.10,.50,
+                                   bias_profile=(np.array([.02]),np.array([limit]),np.array([False])))[0]
+            self.assertAlmostEqual(end[2]-.02*min(limit,end[0]),.135)
+            np.testing.assert_allclose(np.cross(end-self.origin,point-self.origin),0.,atol=1e-12)
+
+    def test_rocking_floor_offset_applies_to_both_ends_of_ray(self):
+        radius=4.
+        offset=.018
+        slope=.047
+        floor=self.origin+np.array([radius,0.,offset+slope*radius-self.origin[2]])
+        end=clearing_endpoints(floor[None,:],self.origin,np.zeros(3),.0087,.05,1.,
+                               bias_profile=tuple(np.array([v]) for v in (slope,radius,True,offset)))[0]
+        self.assertAlmostEqual(end[2]-offset-slope*(end[0]-self.origin[0]),.085)
+        np.testing.assert_allclose(np.cross(end-self.origin,floor-self.origin),0.,atol=1e-12)
+
     def test_missing_or_untrusted_measurements_never_create_rays(self):
         self.assertEqual(len(self.rays([])), 0)
         self.assertEqual(len(self.rays([[math.nan, 0., 0.]])), 0)
@@ -122,6 +140,77 @@ class ClearingPublicationTest(unittest.TestCase):
         self.assertEqual(len(self.scans), 3)
         self.assertTrue(np.isnan(self.scans[-1].ranges).all())
         self.assertEqual(self.clouds[-1].width, 0)
+
+    def test_ground_loss_never_publishes_raw_height_or_fake_clearing(self):
+        x,y=np.meshgrid(np.linspace(2,4,31),np.linspace(-1.5,1.5,31))
+        floor=np.column_stack((x.ravel(),y.ravel(),(.04*x).ravel()))
+        points=np.vstack((floor,[[2.,0.,.04*2+.06]]))
+        self.feed(points,100.)
+        self.assertEqual(len(self.scans),1)
+        self.assertEqual(np.count_nonzero(np.isfinite(self.scans[-1].ranges)),1)
+        self.feed([[2.,0.,.2]],101.)
+        self.assertEqual((len(self.scans),len(self.clouds)),(1,1))
+        self.assertEqual(self.node.ground_state,'expired')
+        self.feed(points,101.2)
+        self.assertEqual((len(self.scans),len(self.clouds)),(2,2))
+
+    def test_synchronized_chassis_height_keeps_ground_and_clearing_consistent(self):
+        self.node.use_cloud_chassis = True
+        origins = []
+        self.node.lidar_origin_tf = SimpleNamespace(sendTransform=origins.append)
+
+        def chassis_transform(seconds, z):
+            msg = TransformStamped()
+            msg.header = Header(stamp=Time(seconds=seconds).to_msg(), frame_id='base_link')
+            msg.child_frame_id = 'fastlio_chassis'
+            msg.transform.rotation.x = math.sin(.04)
+            msg.transform.rotation.w = math.cos(.04)
+            msg.transform.translation.z = z
+            self.node.chassis_transform_cb(msg)
+
+        c, s = math.cos(.08), math.sin(.08)
+        origin = [0., c*.22157 - s*.33018, s*.22157 + c*.33018 + .18]
+        x, y = np.meshgrid(np.linspace(-3, 3, 41), np.linspace(-3, 3, 41))
+        floor = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, .20)))
+        floor = np.vstack((floor, [[8., origin[1], .20]]))
+        # The chassis point has raw Z above the physical body's upper bound.
+        self_hit = [.20, -s*.32, c*.32 + .18]
+        hit = [2., 0., .35]
+        points = np.vstack((floor, [self_hit, hit]))
+
+        chassis_transform(99.99, .18)
+        self.feed(points, 100.)
+        self.assertFalse(self.scans, 'A different timestamp was used for the cloud')
+        chassis_transform(100., .18)
+        self.node.tick()
+        self.assertEqual(len(self.scans), 1)
+        self.assertEqual(len(self.clouds), 1)
+        self.assertEqual(len(origins), 1)
+        self.assertEqual(origins[0].header, self.clouds[0].header)
+        self.assertEqual(origins[0].child_frame_id, 'lio_scan_origin')
+        o = origins[0].transform.translation
+        np.testing.assert_allclose([o.x, o.y, o.z], origin)
+        ranges = np.asarray(self.scans[0].ranges)
+        np.testing.assert_allclose(ranges[np.isfinite(ranges)], [2.])
+        self.assertAlmostEqual(self.node.ground_offset_from_chassis, .02, places=6)
+        self.assertAlmostEqual(self.node.projection_ground[2], .20, places=6)
+        ends = point_cloud2.read_points(self.clouds[0], field_names=('x', 'y', 'z'))
+        floor_ray = (ends['x'] > 4.) & (abs(ends['y']-origin[1]) < .01)
+        self.assertTrue(floor_ray.any())
+        np.testing.assert_allclose(ends['z'][floor_ray], .20+.05+.035, atol=1e-6)
+
+        # The previously fitted floor stays in odom as the chassis height moves.
+        chassis_transform(100.2, .21)
+        self.feed([hit], 100.2)
+        self.assertEqual(self.node.ground_state, 'cached')
+        self.assertAlmostEqual(self.node.ground_offset_from_chassis, -.01, places=6)
+        self.assertEqual(len(self.clouds), 2)
+        self.assertAlmostEqual(origins[-1].transform.translation.z, origin[2]+.03)
+
+        chassis_transform(100.8, .21)
+        self.feed([hit], 100.8)
+        self.assertEqual(self.node.ground_state, 'expired')
+        self.assertEqual((len(self.scans),len(self.clouds)), (2,2))
 
 
 if __name__ == '__main__':

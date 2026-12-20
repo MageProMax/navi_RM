@@ -1,0 +1,6 @@
+state: ray_budget_retained_all
+input_points: 2315212
+removed_points: 0
+removed_voxels: 0
+candidate_voxels: 100100
+ray_steps: 60000001

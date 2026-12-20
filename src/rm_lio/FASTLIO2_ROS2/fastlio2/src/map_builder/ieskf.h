@@ -56,6 +56,7 @@ struct State
 
 using loss_func = std::function<void(State &, SharedState &)>;
 using stop_func = std::function<bool(const V21D &)>;
+using state_constraint = std::function<void(const State &, M21D &, V21D &)>;
 
 class IESKF
 {
@@ -67,7 +68,7 @@ public:
 
     void predict(const Input &inp, double dt, const M12D &Q);
 
-    bool update();
+    bool update(const state_constraint &constraint = {});
 
     State &x() { return m_x; }
 

@@ -11,6 +11,14 @@ ICPLocalizer::ICPLocalizer(const ICPConfig &config) : m_config(config)
 {
     if (config.registration_method != "gicp" && config.registration_method != "icp")
         throw std::invalid_argument("registration_method must be gicp or icp");
+    if (!std::isfinite(config.live_minimum_height) ||
+        (config.live_minimum_height < 0. && config.live_minimum_height != -1.))
+        throw std::invalid_argument("live_minimum_height must be -1 or nonnegative");
+    if (!std::isfinite(config.live_maximum_height) ||
+        (config.live_maximum_height < 0. && config.live_maximum_height != -1.) ||
+        (config.live_minimum_height >= 0. && config.live_maximum_height >= 0. &&
+         config.live_maximum_height < config.live_minimum_height))
+        throw std::invalid_argument("Invalid live maximum height or inverted live height band");
     if (config.covariance_neighbors < 3 ||
         !std::isfinite(config.rough_correspondence_distance) || config.rough_correspondence_distance <= 0 ||
         !std::isfinite(config.refine_correspondence_distance) || config.refine_correspondence_distance <= 0 ||
@@ -31,8 +39,8 @@ bool ICPLocalizer::loadMap(const std::string &path)
         return false;
     }
     // filter_pcd_by_ground.py writes the exact map-frame height band beside
-    // map.pcd. Apply that same band to scans, rather than treating deliberately
-    // omitted floor/ceiling points as evidence of poor registration overlap.
+    // map.pcd. Follow that band unless the live scan bounds are explicitly
+    // overridden; never rewrite the metadata describing the stored map.
     bool height_filter_enabled = false;
     V3D ground_plane = V3D::Zero();
     double minimum_height = 0., maximum_height = std::numeric_limits<double>::infinity();
@@ -50,6 +58,12 @@ bool ICPLocalizer::loadMap(const std::string &path)
                 maximum_height < minimum_height)
                 throw std::invalid_argument("Invalid map height band");
             height_filter_enabled = true;
+            if (m_config.live_minimum_height >= 0.) {
+                minimum_height = m_config.live_minimum_height;
+            }
+            if (m_config.live_maximum_height >= 0.)maximum_height = m_config.live_maximum_height;
+            if (minimum_height > maximum_height)
+                throw std::invalid_argument("Inverted live height band");
         } catch (const std::exception &error) {
             std::cerr << "Invalid height-filter metadata " << metadata << ": " << error.what() << std::endl;
             return false;

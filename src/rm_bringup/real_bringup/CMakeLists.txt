@@ -16,6 +16,25 @@ find_package(bondcpp REQUIRED)
 find_package(diagnostic_updater REQUIRED)
 find_package(nav2_costmap_2d REQUIRED)
 find_package(pluginlib REQUIRED)
+find_package(nav2_core REQUIRED)
+find_package(nav2_navfn_planner REQUIRED)
+add_library(continuous_progress_checker SHARED src/continuous_progress_checker.cpp)
+target_compile_features(continuous_progress_checker PUBLIC cxx_std_17)
+ament_target_dependencies(continuous_progress_checker nav2_core pluginlib)
+pluginlib_export_plugin_description_file(nav2_core progress_plugins.xml)
+install(TARGETS continuous_progress_checker DESTINATION lib)
+add_library(observed_obstacle_layer SHARED src/observed_obstacle_layer.cpp)
+target_compile_features(observed_obstacle_layer PUBLIC cxx_std_17)
+target_include_directories(observed_obstacle_layer PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+ament_target_dependencies(observed_obstacle_layer nav2_costmap_2d pluginlib)
+install(TARGETS observed_obstacle_layer DESTINATION lib)
+add_library(endpoint_checked_navfn SHARED src/endpoint_checked_navfn.cpp)
+target_compile_features(endpoint_checked_navfn PUBLIC cxx_std_17)
+ament_target_dependencies(endpoint_checked_navfn nav2_core nav2_navfn_planner pluginlib)
+pluginlib_export_plugin_description_file(nav2_core planner_plugins.xml)
+install(TARGETS endpoint_checked_navfn DESTINATION lib)
 add_library(footprint_update_layer SHARED src/footprint_update_layer.cpp)
 target_compile_features(footprint_update_layer PUBLIC cxx_std_17)
 target_include_directories(footprint_update_layer PUBLIC
@@ -33,6 +52,29 @@ install(TARGETS lifecycle_manager_resilient DESTINATION lib/${PROJECT_NAME})
 if(BUILD_TESTING)
   enable_testing()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME stationary_controller_test
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/stationary_controller_test.py)
+  set_tests_properties(stationary_controller_test PROPERTIES TIMEOUT 45 ENVIRONMENT
+    "ROS_DOMAIN_ID=186;ROS_LOCALHOST_ONLY=1;ROS_LOG_DIR=/tmp/nav_stationary_controller_test_logs")
+  add_test(NAME planner_observation_test
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/planner_observation_test.py)
+  set_tests_properties(planner_observation_test PROPERTIES TIMEOUT 45 ENVIRONMENT
+    "ROS_DOMAIN_ID=188;ROS_LOCALHOST_ONLY=1;ROS_LOG_DIR=/tmp/nav_planner_observation_test_logs")
+  add_test(NAME recovery_health_test
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/recovery_health_test.py)
+  set_tests_properties(recovery_health_test PROPERTIES TIMEOUT 30 ENVIRONMENT
+    "ROS_DOMAIN_ID=190;ROS_LOCALHOST_ONLY=1;ROS_LOG_DIR=/tmp/nav_recovery_health_test_logs")
+  add_executable(observed_obstacle_test test/observed_obstacle_test.cpp)
+  target_link_libraries(observed_obstacle_test observed_obstacle_layer)
+  ament_target_dependencies(observed_obstacle_test nav2_costmap_2d)
+  add_test(NAME observed_obstacle_test COMMAND observed_obstacle_test)
+  set_tests_properties(observed_obstacle_test PROPERTIES TIMEOUT 30 ENVIRONMENT
+    "ROS_DOMAIN_ID=191;ROS_LOCALHOST_ONLY=1;ROS_LOG_DIR=/tmp/nav_observed_obstacle_test_logs")
+  add_executable(planner_endpoint_test test/planner_endpoint_test.cpp)
+  ament_target_dependencies(planner_endpoint_test nav2_core nav2_navfn_planner pluginlib nav2_costmap_2d)
+  add_test(NAME planner_endpoint_test COMMAND planner_endpoint_test)
+  set_tests_properties(planner_endpoint_test PROPERTIES TIMEOUT 30 ENVIRONMENT
+    "ROS_DOMAIN_ID=192;ROS_LOCALHOST_ONLY=1;ROS_LOG_DIR=/tmp/nav_planner_endpoint_test_logs")
   add_test(NAME ground_filter_test
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/ground_filter_test.py)
   add_test(NAME ground_scan_test

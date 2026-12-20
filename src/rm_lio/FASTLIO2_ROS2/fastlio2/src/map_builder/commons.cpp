@@ -1,11 +1,12 @@
 #include "commons.h"
-bool esti_plane(PointVec &points, const double &thresh, V4D &out)
+namespace
 {
-    Eigen::MatrixXd A(points.size(), 3);
-    Eigen::MatrixXd b(points.size(), 1);
-    A.setZero();
-    b.setOnes();
-    b *= -1.0;
+template<int Rows>
+bool fitPlane(const PointVec &points, double thresh, V4D &out)
+{
+    Eigen::Matrix<double, Rows, 3> A(points.size(), 3);
+    Eigen::Matrix<double, Rows, 1> b(points.size());
+    b.setConstant(-1.0);
     for (size_t i = 0; i < points.size(); i++)
     {
         A(i, 0) = points[i].x;
@@ -14,6 +15,8 @@ bool esti_plane(PointVec &points, const double &thresh, V4D &out)
     }
     V3D normvec = A.colPivHouseholderQr().solve(b);
     double norm = normvec.norm();
+    if (!std::isfinite(norm) || norm == 0.0)
+        return false;
     out[0] = normvec(0) / norm;
     out[1] = normvec(1) / norm;
     out[2] = normvec(2) / norm;
@@ -26,6 +29,15 @@ bool esti_plane(PointVec &points, const double &thresh, V4D &out)
         }
     }
     return true;
+}
+}
+
+bool esti_plane(PointVec &points, const double &thresh, V4D &out)
+{
+    // The normal five-neighbor fit has fixed dimensions and needs no heap allocation.
+    if (points.size() == 5)
+        return fitPlane<5>(points, thresh, out);
+    return fitPlane<Eigen::Dynamic>(points, thresh, out);
 }
 
 float sq_dist(const PointType &p1, const PointType &p2)

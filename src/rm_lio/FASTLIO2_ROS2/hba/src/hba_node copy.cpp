@@ -119,8 +119,8 @@ int main(int argc, char *argv[])
         voxel_grid.filter(*cloud);
         hba.insert(cloud, pose);
     }
-    pcl::io::savePCDFileBinary("/home/zhouzhou/temp/before_opt.pcd", *hba.getMapPoints());
+    pcl::io::savePCDFileBinary((p_dir / "before_opt.pcd").string(), *hba.getMapPoints());
     hba.optimize();
-    pcl::io::savePCDFileBinary("/home/zhouzhou/temp/after_opt.pcd", *hba.getMapPoints());
-    hba.writePoses("/home/zhouzhou/temp/refined_poses.txt");
+    pcl::io::savePCDFileBinary((p_dir / "after_opt.pcd").string(), *hba.getMapPoints());
+    hba.writePoses((p_dir / "refined_poses.txt").string());
 }
