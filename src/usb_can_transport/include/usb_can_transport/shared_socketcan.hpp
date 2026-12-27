@@ -8,6 +8,9 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+#include <cstdlib>
 
 #include <atomic>
 #include <chrono>
@@ -24,6 +27,22 @@ namespace bngu_can {
 using Clock = std::chrono::steady_clock;
 inline int64_t now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+}
+
+// Optional diagnostic marker maps namespace-local gettid() to ftrace's kernel TID.
+// Called once per traced thread, never for every frame. No file is created.
+inline int diagnostic_tid() {
+    const auto tid = static_cast<int>(syscall(SYS_gettid));
+    if (const char* path = std::getenv("BNGU_TRACE_MARKER")) {
+        const int fd = open(path, O_WRONLY | O_CLOEXEC);
+        if (fd < 0) throw std::runtime_error("cannot open diagnostic trace marker");
+        const auto text = std::string("bngu_tid local_tid=") + std::to_string(tid) + "\n";
+        const auto written = write(fd, text.data(), text.size());
+        close(fd);
+        if (written != static_cast<ssize_t>(text.size()))
+            throw std::runtime_error("cannot write diagnostic trace marker");
+    }
+    return tid;
 }
 
 inline std::string status_name(const std::string& interface) {
@@ -120,6 +139,7 @@ public:
     struct ReceiveTiming {
         can_frame frame;
         int64_t kernel_ns, receive_ns, callback_begin_ns, callback_end_ns;
+        int tid;
     };
     using Observer = std::function<void(const ReceiveTiming&)>;
     // Optional diagnostic observer runs after the business callback. Keep it short;
@@ -176,6 +196,7 @@ public:
     }
 private:
     void receive_loop() {
+        const auto tid = observer_ ? diagnostic_tid() : 0;
         auto next_query = Clock::now();
         while (running_) {
             if (Clock::now() >= next_query) {
@@ -220,7 +241,7 @@ private:
                     try {
                         const auto begin = observer_ ? now_ns() : 0;
                         callback(static_cast<uint16_t>(frame.can_id), frame.data, frame.len);
-                        if (observer_) observer_({frame, stamp, receive_ns, begin, now_ns()});
+                        if (observer_) observer_({frame, stamp, receive_ns, begin, now_ns(), tid});
                     }
                     catch (...) { running_ = false; online_ = false; break; }
                 }

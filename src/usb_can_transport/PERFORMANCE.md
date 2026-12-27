@@ -1,5 +1,7 @@
 # 桥接延迟测试与本轮优化
 
+后续纯 vcan、三轮 CPU 分核与调度配对实验见 [SCHEDULING.md](SCHEDULING.md)。
+
 ## 修改内容
 
 `BridgeDevice` 原来在整个 USB 发送及 V3 ACK 等待期间持有管理锁。

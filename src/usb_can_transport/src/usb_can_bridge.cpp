@@ -120,10 +120,12 @@ int main(int argc, char** argv) {
             frame.can_id = id; frame.len = static_cast<uint8_t>(length);
             if (length) std::memcpy(frame.data, bytes, length);
             const auto begin_ns = trace.enabled() ? bngu_can::now_ns() : 0;
+            const auto cpu_begin = trace.enabled() ? bngu_can::thread_cpu_ns() : 0;
             const bool ok = socket.send(frame);
+            const auto cpu_ns = trace.enabled() ? bngu_can::thread_cpu_ns() - cpu_begin : 0;
             const auto end_ns = trace.enabled() ? bngu_can::now_ns() : 0;
             if (ok) ++received; else ++dropped;
-            if (trace.enabled()) trace.record(frame, callback_ns, begin_ns, end_ns, ok);
+            if (trace.enabled()) trace.record(frame, callback_ns, begin_ns, end_ns, ok, cpu_ns);
         });
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);

@@ -41,6 +41,8 @@ def summarize(prefix, trace_path):
     by_token = {r["token"]: r for r in trace if r["ok"]}
     result = {"attempted": len(sent), "local_submit_failed": sum(r["result"] != 0 for r in sent),
               "send_lateness": stats([r["token"] - r["planned_ns"] for r in sent]),
+              "submit_wall": stats([r["submit_end_ns"] - r["token"] for r in sent]),
+              "submit_cpu": stats([r["write_cpu_ns"] for r in sent if "write_cpu_ns" in r]),
               "trace_rows": len(trace), "clients": []}
     for k in range(2):
         rows = [r for r in clients if r["client"] == k]
@@ -60,6 +62,7 @@ def summarize(prefix, trace_path):
     result["usb_parse_dispatch"] = stats([r["bridge_callback_ns"] - r["usb_return_ns"] for r in trace])
     result["bridge_pack"] = stats([r["write_begin_ns"] - r["bridge_callback_ns"] for r in trace])
     result["vcan_write"] = stats([r["write_end_ns"] - r["write_begin_ns"] for r in trace])
+    result["vcan_write_cpu"] = stats([r["write_cpu_ns"] for r in trace if "write_cpu_ns" in r])
     return result
 
 
@@ -126,6 +129,9 @@ def cpu_summary(samples):
 
 
 def main():
+    def terminate(_signum, _frame):
+        raise KeyboardInterrupt("latency run terminated")
+    signal.signal(signal.SIGTERM, terminate)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True, help="candidate build containing bridge_mock and latency_probe")
     parser.add_argument("--baseline-build", type=Path, help="optional old build containing bridge_mock; same probe used for both")
@@ -134,21 +140,32 @@ def main():
     parser.add_argument("--hz", type=int, default=200)
     parser.add_argument("--cpu-workers", type=int, default=0)
     parser.add_argument("--callback-us", type=int, default=0)
+    parser.add_argument("--path", choices=("usb", "vcan", "all"), default="usb",
+                        help="vcan sends directly to both production Clients; USB/card/bridge are bypassed")
+    parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--cpus", help="optional affinity shared by mock bridge/probe/workers, e.g. 0,1")
+    parser.add_argument("--load-cpus", help="optional separate CPU mask for synthetic load workers only")
     args = parser.parse_args()
     if not (1 <= args.frames <= 100000 and 1 <= args.hz <= 10000 and
-            0 <= args.cpu_workers <= 128 and 0 <= args.callback_us <= 100000):
+            0 <= args.cpu_workers <= 128 and 0 <= args.callback_us <= 100000 and 1 <= args.repeats <= 20):
         parser.error("workload exceeds probe bounds")
     cpus = {int(s) for s in args.cpus.split(",")} if args.cpus else os.sched_getaffinity(0)
     if not cpus or not cpus <= os.sched_getaffinity(0):
         parser.error("requested CPUs are not available")
+    load_cpus = {int(s) for s in args.load_cpus.split(",")} if args.load_cpus else cpus
+    if not load_cpus or not load_cpus <= os.sched_getaffinity(0):
+        parser.error("requested load CPUs are not available")
     args.output.mkdir(parents=True, exist_ok=True)
+    if any(args.output.iterdir()):
+        parser.error("use an empty output directory")
     # New unique interface only; never replace or delete a user's interface.
     interface = "bt" + uuid.uuid4().hex[:10]
     privileged = [] if os.geteuid() == 0 else ["sudo", "-n"]
     subprocess.run(privileged + ["ip", "link", "add", interface, "type", "vcan"], check=True)
     report = {"kernel": platform.release(), "cpus": sorted(cpus), "frames": args.frames,
               "hz": args.hz, "cpu_workers": args.cpu_workers, "callback_us": args.callback_us,
+              "path": args.path, "repeats": args.repeats,
+              "load_cpus": sorted(load_cpus),
               "note": "Mock USB, real Linux vcan, production Clients; not physical CAN latency. Trace is opt-in and bounded to 100000 rows.",
               "runs": []}
     # Set affinity before exec/thread creation. Setting just a live process's
@@ -158,23 +175,36 @@ def main():
         subprocess.run(privileged + ["ip", "link", "set", interface, "up"], check=True)
         builds = [("baseline", args.baseline_build)] if args.baseline_build else []
         builds.append(("candidate", args.build))
-        for label, build in builds:
-            for card in ("usb_can_v2", "usb_fdcan"):
-                name = label + "-" + card
+        cases = []
+        if args.path in ("vcan", "all"):
+            cases.append(("direct", args.build, "vcan"))
+        if args.path in ("usb", "all"):
+            cases.extend((label, build, card) for label, build in builds
+                         for card in ("usb_can_v2", "usb_fdcan"))
+        for repeat in range(args.repeats):
+            # Alternate run order to reduce fixed first/last ordering bias.
+            for label, build, card in (cases if repeat % 2 == 0 else list(reversed(cases))):
+                direct = card == "vcan"
+                name = label + "-" + card + "-r" + str(repeat + 1)
                 prefix = args.output / name
                 trace = args.output / (name + "-bridge.csv")
                 # Avoid stale CSV being accidentally compared after a failed run.
                 if trace.exists():
                     raise RuntimeError("use a fresh output directory: " + str(trace))
                 env = dict(os.environ, BNGU_MOCK_CARD=card, BNGU_CAN_TRACE=str(trace.resolve()))
+                probe_env = dict(os.environ, BNGU_PROBE_LOAD_CPUS=",".join(map(str, sorted(load_cpus))))
+                binary = build / ("vcan_health_fixture" if direct else "bridge_mock")
+                command = [str(binary.resolve()), interface] if direct else [str(binary.resolve()),
+                    "--card", "auto", interface, "0x120:fifo:100"]
                 with (args.output / (name + "-bridge.log")).open("w") as log:
-                    process = subprocess.Popen(affinity + [str((build / "bridge_mock").resolve()), "--card", "auto",
-                                                interface, "0x120:fifo:100"], env=env, stdout=log, stderr=log)
+                    process = subprocess.Popen(affinity + command, env=env, stdout=log, stderr=log)
                     try:
                         time.sleep(.2)
                         probe = subprocess.Popen(affinity + [str((args.build / "latency_probe").resolve()), interface,
                                                   str(args.frames), str(args.hz), str(args.cpu_workers),
-                                                  str(args.callback_us), str(prefix.resolve()), name],
+                                                  str(args.callback_us), str(prefix.resolve()), name] +
+                                                 (["--direct"] if direct else []),
+                                                 env=probe_env,
                                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                         samples = []
                         sample_errors = []
@@ -197,11 +227,13 @@ def main():
                     if process.returncode:
                         raise RuntimeError("bridge failed; see " + str(log.name))
                 entry = summarize(prefix, trace)
-                entry.update(label=label, card=card, build=str(build.resolve()))
+                entry.update(label=label, card=card, repeat=repeat + 1, build=str(build.resolve()),
+                             source_to_callback_meaning="direct vcan submit to callback" if direct else
+                             "USB command submit to mock telemetry callback (includes mock sleeps)")
                 entry["cpu"] = cpu_summary(samples)
                 entry["cpu"]["errors"] = sample_errors
                 entry["cpu"]["complete"] = not sample_errors and len(samples) >= 2
-                entry["bridge_sha256"] = hashlib.sha256((build / "bridge_mock").read_bytes()).hexdigest()
+                entry["bridge_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
                 entry["probe_sha256"] = hashlib.sha256((args.build / "latency_probe").read_bytes()).hexdigest()
                 report["runs"].append(entry)
                 print(name, json.dumps(entry), flush=True)
@@ -214,4 +246,7 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)
