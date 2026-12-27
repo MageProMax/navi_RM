@@ -42,7 +42,7 @@ if(BUILD_TESTING)
   set_tests_properties(navigation_health PROPERTIES TIMEOUT 30 ENVIRONMENT
     "ROS_DOMAIN_ID=189;ROS_LOCALHOST_ONLY=1;ROS_LOG_DIR=/tmp/nav_client_health_test_logs")
   add_test(NAME nav_client_path
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_nav_client_path.py)
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_station_routes.py)
   set_tests_properties(nav_client_path PROPERTIES TIMEOUT 30
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ROS_DOMAIN_ID=193;ROS_LOCALHOST_ONLY=1")
   add_test(NAME orbit_patrol
@@ -68,6 +68,7 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME} )
 
 
+install(DIRECTORY src/station DESTINATION lib/${PROJECT_NAME} FILES_MATCHING PATTERN "*.py")
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 
 ament_package()
