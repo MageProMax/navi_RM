@@ -1,0 +1,10 @@
+{
+  "plane": {
+    "a": 0,
+    "b": 0,
+    "c_m": 0
+  },
+  "minimum_height_m": 0.1,
+  "maximum_height_m": 0.73,
+  "source": "synthetic flat floor"
+}
